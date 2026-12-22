@@ -1,0 +1,343 @@
+// Copyright 2026 The similar-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! What is made from a diff: its similarity ratio, its changes one by one, hunks with context, and the unified format.
+//! These parts are tested against the Rust crate, not proved.
+
+use crate::text::{diff_text, TextDiff};
+use crate::tokens::Unit;
+use crate::{Algorithm, DiffOp};
+
+/// What a change does to one piece.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ChangeTag {
+    Equal,
+    Delete,
+    Insert,
+}
+
+/// One piece of a diff, with its place on each side it is on.
+#[derive(Clone, Copy, Debug)]
+pub struct Change<'a> {
+    pub tag: ChangeTag,
+    pub old_index: Option<usize>,
+    pub new_index: Option<usize>,
+    pub value: &'a str,
+}
+
+/// Where an operation starts and ends on the old side and on the new side.
+pub fn op_ranges(op: DiffOp) -> (usize, usize, usize, usize) {
+    match op {
+        DiffOp::Equal { old_index, new_index, len } => {
+            (old_index, old_index.saturating_add(len), new_index, new_index.saturating_add(len))
+        }
+        DiffOp::Delete { old_index, old_len, new_index } => {
+            (old_index, old_index.saturating_add(old_len), new_index, new_index)
+        }
+        DiffOp::Insert { old_index, new_index, new_len } => {
+            (old_index, old_index, new_index, new_index.saturating_add(new_len))
+        }
+        DiffOp::Replace { old_index, old_len, new_index, new_len } => {
+            (old_index, old_index.saturating_add(old_len), new_index, new_index.saturating_add(new_len))
+        }
+    }
+}
+
+/// How alike two lists are, from 0 to 1: twice the elements that are kept, over all elements of both.
+pub fn diff_ratio(ops: &[DiffOp], old_len: usize, new_len: usize) -> f32 {
+    let mut matches: usize = 0;
+    for op in ops {
+        match *op {
+            DiffOp::Equal { old_index: _, new_index: _, len } => matches = matches.saturating_add(len),
+            DiffOp::Delete { old_index: _, old_len: _, new_index: _ } => {}
+            DiffOp::Insert { old_index: _, new_index: _, new_len: _ } => {}
+            DiffOp::Replace { old_index: _, old_len: _, new_index: _, new_len: _ } => {}
+        }
+    }
+    let len = old_len.saturating_add(new_len);
+    if len == 0 {
+        f32::from_bits(0x3F80_0000)
+    } else {
+        quotient((matches as u128) * 2, len as u128)
+    }
+}
+
+/// `p / q` rounded to the nearest `f32`, ties to even, for `0 < q` and `p ≤ q`. Computed with whole numbers, so no
+/// floating-point operation is needed. While both are at most 2^24, Rust's `2.0 * m as f32 / q as f32` gives the
+/// same value, since every step there is exact but the last.
+pub fn quotient(p: u128, q: u128) -> f32 {
+    if p == 0 || q == 0 || q > (1u128 << 100) {
+        return f32::from_bits(0);
+    }
+    if p >= q {
+        return f32::from_bits(0x3F80_0000);
+    }
+    // Scales `p` by 2^k, so that q ≤ a < 2q.
+    let mut a = p;
+    let mut k: u32 = 0;
+    while a < q && k < 120 {
+        a *= 2;
+        k += 1;
+    }
+    // The 24 leading bits of a / q, and what is left.
+    let mut mant: u32 = 0;
+    for _bit in 0..24u32 {
+        if mant < (1 << 30) {
+            mant *= 2;
+        }
+        if a >= q {
+            a -= q;
+            if mant < (1 << 30) {
+                mant += 1;
+            }
+        }
+        if a < (1u128 << 110) {
+            a *= 2;
+        }
+    }
+    // Rounds to the nearest, ties to even.
+    if (a > q || (a == q && mant % 2 == 1)) && mant < (1 << 30) {
+        mant += 1;
+    }
+    if mant == (1 << 24) {
+        mant = 1 << 23;
+        if k > 0 {
+            k -= 1;
+        }
+    }
+    if mant < (1 << 23) || mant >= (1 << 24) || k > 126 {
+        return f32::from_bits(0);
+    }
+    f32::from_bits((127 - k) * (1 << 23) + (mant - (1 << 23)))
+}
+
+/// The ratio of a text diff.
+pub fn ratio(diff: &TextDiff) -> f32 {
+    diff_ratio(&diff.ops, diff.old.len(), diff.new.len())
+}
+
+/// Groups the operations into hunks, each with at most `n` equal pieces of context on either side.
+pub fn group_diff_ops(ops: &[DiffOp], n: usize) -> Vec<Vec<DiffOp>> {
+    let mut groups: Vec<Vec<DiffOp>> = Vec::new();
+    let count = ops.len();
+    if count == 0 {
+        return groups;
+    }
+    let mut pending: Vec<DiffOp> = Vec::new();
+    let mut i: usize = 0;
+    for item in ops {
+        let mut op = *item;
+        if i == 0 {
+            match op {
+                DiffOp::Equal { old_index, new_index, len } => {
+                    let offset = len.saturating_sub(n);
+                    op = DiffOp::Equal {
+                        old_index: old_index.saturating_add(offset),
+                        new_index: new_index.saturating_add(offset),
+                        len: len - offset,
+                    };
+                }
+                DiffOp::Delete { old_index: _, old_len: _, new_index: _ } => {}
+                DiffOp::Insert { old_index: _, new_index: _, new_len: _ } => {}
+                DiffOp::Replace { old_index: _, old_len: _, new_index: _, new_len: _ } => {}
+            }
+        }
+        if i.saturating_add(1) == count {
+            match op {
+                DiffOp::Equal { old_index, new_index, len } => {
+                    op = DiffOp::Equal { old_index, new_index, len: len - len.saturating_sub(n) };
+                }
+                DiffOp::Delete { old_index: _, old_len: _, new_index: _ } => {}
+                DiffOp::Insert { old_index: _, new_index: _, new_len: _ } => {}
+                DiffOp::Replace { old_index: _, old_len: _, new_index: _, new_len: _ } => {}
+            }
+        }
+        i = i.saturating_add(1);
+        let mut split = false;
+        match op {
+            DiffOp::Equal { old_index, new_index, len } => {
+                if len > n.saturating_mul(2) {
+                    split = true;
+                    pending.push(DiffOp::Equal { old_index, new_index, len: n });
+                    groups.push(pending);
+                    let offset = len.saturating_sub(n);
+                    pending = Vec::new();
+                    pending.push(DiffOp::Equal {
+                        old_index: old_index.saturating_add(offset),
+                        new_index: new_index.saturating_add(offset),
+                        len: len - offset,
+                    });
+                }
+            }
+            DiffOp::Delete { old_index: _, old_len: _, new_index: _ } => {}
+            DiffOp::Insert { old_index: _, new_index: _, new_len: _ } => {}
+            DiffOp::Replace { old_index: _, old_len: _, new_index: _, new_len: _ } => {}
+        }
+        if !split {
+            pending.push(op);
+        }
+    }
+    let mut keep = pending.len() > 1;
+    if pending.len() == 1 {
+        match pending.get(0) {
+            Some(DiffOp::Equal { old_index: _, new_index: _, len: _ }) => {}
+            Some(_) => keep = true,
+            None => {}
+        }
+    }
+    if keep {
+        groups.push(pending);
+    }
+    groups
+}
+
+/// Pushes the pieces `start..end` of one side, as changes with `tag`.
+fn push_side<'a>(
+    out: &mut Vec<Change<'a>>,
+    pieces: &Vec<&'a str>,
+    tag: ChangeTag,
+    start: usize,
+    end: usize,
+    other: usize,
+) {
+    for k in start..end {
+        if let Some(value) = pieces.get(k) {
+            let (old_index, new_index) = match tag {
+                ChangeTag::Equal => (Some(k), Some(other.saturating_add(k - start))),
+                ChangeTag::Delete => (Some(k), None),
+                ChangeTag::Insert => (None, Some(k)),
+            };
+            out.push(Change { tag, old_index, new_index, value: *value });
+        }
+    }
+}
+
+/// The changes of one operation, in order: for a replacement, what goes, then what comes.
+pub fn push_changes<'a>(diff: &TextDiff<'a>, op: DiffOp, out: &mut Vec<Change<'a>>) {
+    let (old_start, old_end, new_start, new_end) = op_ranges(op);
+    match op {
+        DiffOp::Equal { old_index: _, new_index: _, len: _ } => {
+            push_side(out, &diff.old, ChangeTag::Equal, old_start, old_end, new_start)
+        }
+        DiffOp::Delete { old_index: _, old_len: _, new_index: _ } => {
+            push_side(out, &diff.old, ChangeTag::Delete, old_start, old_end, 0)
+        }
+        DiffOp::Insert { old_index: _, new_index: _, new_len: _ } => {
+            push_side(out, &diff.new, ChangeTag::Insert, new_start, new_end, 0)
+        }
+        DiffOp::Replace { old_index: _, old_len: _, new_index: _, new_len: _ } => {
+            push_side(out, &diff.old, ChangeTag::Delete, old_start, old_end, 0);
+            push_side(out, &diff.new, ChangeTag::Insert, new_start, new_end, 0);
+        }
+    }
+}
+
+/// All changes of a diff, in order.
+pub fn all_changes<'a>(diff: &TextDiff<'a>) -> Vec<Change<'a>> {
+    let mut out: Vec<Change<'a>> = Vec::new();
+    for op in &diff.ops {
+        push_changes(diff, *op, &mut out);
+    }
+    out
+}
+
+/// Writes a number in decimal.
+fn push_number(out: &mut String, value: usize) {
+    let mut digits: [u8; 20] = [0; 20];
+    let mut count: usize = 0;
+    let mut rest = value;
+    while count < 20 {
+        digits[count] = (rest % 10) as u8;
+        count += 1;
+        rest /= 10;
+        if rest == 0 {
+            break;
+        }
+    }
+    while count > 0 {
+        count -= 1;
+        let digit = digits[count];
+        out.push(if digit == 0 { '0' } else if digit == 1 { '1' } else if digit == 2 { '2' } else if digit == 3 {
+            '3'
+        } else if digit == 4 {
+            '4'
+        } else if digit == 5 {
+            '5'
+        } else if digit == 6 {
+            '6'
+        } else if digit == 7 {
+            '7'
+        } else if digit == 8 {
+            '8'
+        } else {
+            '9'
+        });
+    }
+}
+
+/// A range in a hunk header: its first line counted from 1, and its length unless that is 1.
+fn push_range(out: &mut String, start: usize, end: usize) {
+    let len = end.saturating_sub(start);
+    let beginning = start.saturating_add(1);
+    if len == 1 {
+        push_number(out, beginning);
+    } else {
+        push_number(out, if len == 0 { beginning - 1 } else { beginning });
+        out.push(',');
+        push_number(out, len);
+    }
+}
+
+/// Whether a piece ends with `\r` or `\n`.
+fn ends_with_newline(piece: &str) -> bool {
+    let bytes = piece.as_bytes();
+    let len = bytes.len();
+    len > 0 && (bytes[len - 1] == b'\n' || bytes[len - 1] == b'\r')
+}
+
+/// A diff of two texts by lines, in the unified format, with `n` lines of context and the file names in `header`.
+pub fn unified_diff(alg: Algorithm, old: &str, new: &str, n: usize, header: Option<(&str, &str)>) -> String {
+    let diff = diff_text(Unit::Lines, old, new);
+    let _ = alg;
+    let mut out = String::new();
+    let mut header = header;
+    let groups = group_diff_ops(&diff.ops, n);
+    for group in &groups {
+        let (Some(first), Some(last)) = (group.first(), group.last()) else { continue };
+        if let Some((old_file, new_file)) = header {
+            out.push_str("--- ");
+            out.push_str(old_file);
+            out.push('\n');
+            out.push_str("+++ ");
+            out.push_str(new_file);
+            out.push('\n');
+            header = None;
+        }
+        let (old_start, _, new_start, _) = op_ranges(*first);
+        let (_, old_end, _, new_end) = op_ranges(*last);
+        let mut changes: Vec<Change> = Vec::new();
+        for op in group {
+            push_changes(&diff, *op, &mut changes);
+        }
+        if changes.is_empty() {
+            continue;
+        }
+        out.push_str("@@ -");
+        push_range(&mut out, old_start, old_end);
+        out.push_str(" +");
+        push_range(&mut out, new_start, new_end);
+        out.push_str(" @@\n");
+        for change in &changes {
+            out.push(match change.tag {
+                ChangeTag::Equal => ' ',
+                ChangeTag::Delete => '-',
+                ChangeTag::Insert => '+',
+            });
+            out.push_str(change.value);
+            if !ends_with_newline(change.value) {
+                out.push_str("\n\\ No newline at end of file\n");
+            }
+        }
+    }
+    out
+}

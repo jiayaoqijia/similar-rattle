@@ -1,0 +1,271 @@
+-- Copyright 2026 The similar-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Laws of runs of operations, which the proofs of the algorithm put together.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.similar.specs use AgreeAt, Pending, Run, change, equal, flushed, joined, new_count, new_total, old_count, old_total
+from Rattle.similar.types use Delete, DiffOp, Equal, Insert, Replace
+from RattleGenerated.Prelude use Some
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} (same : A → A → Bool) (old new : List A) where
+  pub run_totals : (o n o' n' : ℕ) (s : List DiffOp) → Run same old new o n o' n' s
+      → (o + old_total s ≡ o') × (n + new_total s ≡ n')
+  run_totals o n o' n' [] r = (omega (r.0), omega (r.1))
+  run_totals o n o' n' (op ∷ s) r =
+      let rest = run_totals (o + old_count op) (n + new_count op) o' n' s r.1 in
+      (omega (rest.0), omega (rest.1))
+
+  pub run_append : (o n o1 n1 o2 n2 : ℕ) (p q : List DiffOp)
+      → Run same old new o n o1 n1 p → Run same old new o1 n1 o2 n2 q → Run same old new o n o2 n2 (p ++ q)
+  run_append o n o1 n1 o2 n2 [] q first second = rw (first.0, first.1) second
+  run_append o n o1 n1 o2 n2 (op ∷ p) q first second =
+      (first.0, run_append (o + old_count op) (n + new_count op) o1 n1 o2 n2 p q first.1 second)
+
+  -- What was appended to `a` to give `b`, and then to `b` to give `c`
+  pub then_run : (o n o1 n1 o2 n2 : ℕ) (a b c : List DiffOp)
+      → (s : List DiffOp) × (b ≡ a ++ s) × Run same old new o n o1 n1 s
+      → (s : List DiffOp) × (c ≡ b ++ s) × Run same old new o1 n1 o2 n2 s
+      → (s : List DiffOp) × (c ≡ a ++ s) × Run same old new o n o2 n2 s
+  then_run o n o1 n1 o2 n2 a b c first second =
+      ( first.0 ++ second.0
+      , second.1 ∙ ap (λ x. x ++ second.0) first.1 ∙ append_assoc a first.0 second.0
+      , run_append o n o1 n1 o2 n2 first.0 second.0 first.2 second.2 )
+
+  pub nothing_run : (o n : ℕ) (a : List DiffOp) → (s : List DiffOp) × (a ≡ a ++ s) × Run same old new o n o n s
+  nothing_run o n a = ([], sym (append-nil a), (refl, refl))
+
+  pub pushed_equal : (o n len o' n' : ℕ) (a b : List DiffOp)
+      → ((len ≡ 0) × (b ≡ a)) ⊎ ((0 < len) × (b ≡ a ++ [ equal o n len ]))
+      → o + len ≤ length old → n + len ≤ length new → AgreeAt same old new o n len
+      → o' ≡ o + len → n' ≡ n + len
+      → (s : List DiffOp) × (b ≡ a ++ s) × Run same old new o n o' n' s
+  pushed_equal o n len o' n' a b (inl it) _ _ _ eo en = ([], it.1 ∙ sym (append-nil a), (omega, omega))
+  pushed_equal o n len o' n' a b (inr it) fits fits' agree eo en =
+      ([ equal o n len ], it.1, ((refl, refl, fits, fits', agree), (sym eo, sym en)))
+
+  pub change_run : (o oe n ne : ℕ) → o ≤ oe → oe ≤ length old → n ≤ ne → ne ≤ length new
+      → Run same old new o n oe ne (change o oe n ne)
+  change_run o oe n ne lo hi ln hn = go (ltb o oe) (ltb n ne) refl refl
+    where
+      go : (b c : Bool) → ltb o oe ≡ b → ltb n ne ≡ c → Run same old new o n oe ne (change o oe n ne)
+      go true true eb ec =
+          rw (eb, ec) ((refl, refl, omega), ((grind, grind, grind), (grind, grind)))
+      go true false eb ec = rw (eb, ec) ((refl, refl, omega), (omega, grind))
+      go false true eb ec = rw (eb, ec) ((grind, refl, omega), (grind, omega))
+      go false false eb ec = rw (eb, ec) (grind, grind)
+
+  pub agree_before : (p q len : ℕ) (x y : A) → AgreeAt same old new (suc p) (suc q) len
+      → get_elem? old p ≡ Some x → get_elem? new q ≡ Some y → same x y ≡ true
+      → AgreeAt same old new p q (suc len)
+  agree_before p q len x y agree ex ey hit = go
+    where
+      go : (i : ℕ) (x' y' : A) → i < suc len → get_elem? old (p + i) ≡ Some x' → get_elem? new (q + i) ≡ Some y'
+          → same x' y' ≡ true
+      go zero x' y' _ ex' ey' =
+          let e0 : p + zero ≡ p = omega in
+          let e1 : q + zero ≡ q = omega in
+          let sx : Some x ≡ Some x' = sym ex ∙ sym (ap (get_elem? old) e0) ∙ ex' in
+          let sy : Some y ≡ Some y' = sym ey ∙ sym (ap (get_elem? new) e1) ∙ ey' in
+          let xx : x ≡ x' = cc only (sx) in
+          let yy : y ≡ y' = cc only (sy) in
+          rw (← xx, ← yy) hit
+      go (suc j) x' y' lt ex' ey' =
+          let e0 : suc p + j ≡ p + suc j = omega in
+          let e1 : suc q + j ≡ q + suc j = omega in
+          agree j x' y' omega (ap (get_elem? old) e0 ∙ ex') (ap (get_elem? new) e1 ∙ ey')
+
+  pub agree_back : (o n len o' n' len' : ℕ) (x y : A) → AgreeAt same old new o n len → 0 < o → 0 < n
+      → get_elem? old (o - 1) ≡ Some x → get_elem? new (n - 1) ≡ Some y → same x y ≡ true
+      → o' ≡ o - 1 → n' ≡ n - 1 → len' ≡ suc len → AgreeAt same old new o' n' len'
+  agree_back o n len o' n' len' x y agree po pn ex ey hit eo en el =
+      let so : suc (o - 1) ≡ o = omega in
+      let sn : suc (n - 1) ≡ n = omega in
+      let moved : AgreeAt same old new (suc (o - 1)) (suc (n - 1)) len = rw (so, sn) agree in
+      rw (eo, en, el) (agree_before (o - 1) (n - 1) len x y moved ex ey hit)
+
+  -- The same appended part, said of an equal list
+  pub moved_run : (o n o' n' : ℕ) (a c c' : List DiffOp) → c' ≡ c
+      → (s : List DiffOp) × (c ≡ a ++ s) × Run same old new o n o' n' s
+      → (s : List DiffOp) × (c' ≡ a ++ s) × Run same old new o n o' n' s
+  moved_run o n o' n' a c c' e it = (it.0, e ∙ it.1, it.2)
+
+  -- What the front anchor appends: the elements it skips, then the equal run.
+  pub anchor_step : (o n so sn c : ℕ) (a b d : List DiffOp)
+      → b ≡ a ++ change o (o + so) n (n + sn)
+      → ((c ≡ 0) × (d ≡ b)) ⊎ ((0 < c) × (d ≡ b ++ [ equal (o + so) (n + sn) c ]))
+      → o + so + c ≤ length old → n + sn + c ≤ length new → AgreeAt same old new (o + so) (n + sn) c
+      → (s : List DiffOp) × (d ≡ a ++ s) × Run same old new o n (o + so + c) (n + sn + c) s
+  anchor_step o n so sn c a b d changed pushed fits fits' agree =
+      then_run o n (o + so) (n + sn) (o + so + c) (n + sn + c) a b d
+        (change o (o + so) n (n + sn), changed, change_run o (o + so) n (n + sn) omega omega omega omega)
+        (pushed_equal (o + so) (n + sn) c (o + so + c) (n + sn + c) b d pushed fits fits' agree refl refl)
+
+  pub agree_join : (o n a b : ℕ) → AgreeAt same old new o n a → AgreeAt same old new (o + a) (n + a) b
+      → AgreeAt same old new o n (a + b)
+  agree_join o n a b first second i x y lt ex ey =
+      let ways : (i < a) ⊎ (a ≤ i) = omega in
+      elim ways [
+        | inl small ↦ first i x y small ex ey
+        | inr big ↦
+            let e0 : o + a + (i - a) ≡ o + i = omega in
+            let e1 : n + a + (i - a) ≡ n + i = omega in
+            second (i - a) x y omega (ap (get_elem? old) e0 ∙ ex) (ap (get_elem? new) e1 ∙ ey)
+      ]
+
+  pub flush_run : (o n kind po pn : ℕ) (hd hi : Bool) → Pending same old new o n kind po pn hd hi
+      → Run same old new o n (o + po) (n + pn) (flushed o n kind po pn hd hi)
+  flush_run o n kind po pn hd hi p = go (eqb kind 1) (eqb kind 2) hd hi refl refl refl refl
+    where
+      go : (b1 b2 d i : Bool) → eqb kind 1 ≡ b1 → eqb kind 2 ≡ b2 → hd ≡ d → hi ≡ i
+          → Run same old new o n (o + po) (n + pn) (flushed o n kind po pn hd hi)
+      go true b2 d i e1 _ _ _ =
+          let k : kind ≡ 1 = grind only (e1) in
+          let q = p.1 k in
+          rw e1 ((refl, refl, p.2, omega (q.1, p.3), q.0), (refl, omega (q.1)))
+      go false true true true e1 e2 ed ei = rw (e1, e2, ed, ei) ((refl, refl, p.2, p.3), (refl, refl))
+      go false true true false e1 e2 ed ei =
+          let k : kind ≡ 2 = grind only (e2) in
+          rw (e1, e2, ed, ei) ((refl, refl, p.2), (refl, omega ((p.4 k).1 ei)))
+      go false true false true e1 e2 ed ei =
+          let k : kind ≡ 2 = grind only (e2) in
+          rw (e1, e2, ed, ei) ((refl, refl, p.3), (omega ((p.4 k).0 ed), refl))
+      go false true false false e1 e2 ed ei =
+          let k : kind ≡ 2 = grind only (e2) in
+          rw (e1, e2, ed, ei) (omega ((p.4 k).0 ed), omega ((p.4 k).1 ei))
+      go false false d i e1 e2 _ _ =
+          let k : kind ≡ 0 = grind only (e1, e2, p.5) in
+          rw (e1, e2) (omega ((p.0 k).0), omega ((p.0 k).1))
+
+  pub run_from : (o n o2 n2 a b : ℕ) (s : List DiffOp) → o ≡ o2 → n ≡ n2
+      → Run same old new o n a b s → Run same old new o2 n2 a b s
+  run_from o n o2 n2 a b s eo en r =
+      subst (λ x. Run same old new x n2 a b s) eo (subst (λ y. Run same old new o y a b s) en r)
+
+  pub run_to : (o n a b a2 b2 : ℕ) (s : List DiffOp) → a ≡ a2 → b ≡ b2
+      → Run same old new o n a b s → Run same old new o n a2 b2 s
+  run_to o n a b a2 b2 s ea eb r =
+      subst (λ x. Run same old new o n x b2 s) ea (subst (λ y. Run same old new o n a y s) eb r)
+
+  pub via : (o n : ℕ) (l l' : List DiffOp) → l' ≡ l
+      → Run same old new o n (length old) (length new) l → Run same old new o n (length old) (length new) l'
+  via o n l l' e r = subst (λ x. Run same old new o n (length old) (length new) x) (sym e) r
+
+  -- The joining keeps a diff a diff.
+  pub joined_run : (o n kind po pn : ℕ) (hd hi : Bool) (rest : List DiffOp)
+      → Pending same old new o n kind po pn hd hi
+      → Run same old new (o + po) (n + pn) (length old) (length new) rest
+      → Run same old new o n (length old) (length new) (joined o n kind po pn hd hi rest)
+  joined_run o n kind po pn hd hi [] p r =
+      run_to o n (o + po) (n + pn) (length old) (length new) (flushed o n kind po pn hd hi) r.0 r.1
+        (flush_run o n kind po pn hd hi p)
+  joined_run o n kind po pn hd hi (Equal a b len ∷ rest) p r = go (λ o' n' kind' po' pn' hd' hi'. joined_run o' n' kind' po' pn' hd' hi' rest) (eqb kind 1) refl
+    where
+      go : (ih : (o' n' kind' po' pn' : ℕ) (hd' hi' : Bool) → Pending same old new o' n' kind' po' pn' hd' hi' → Run same old new (o' + po') (n' + pn') (length old) (length new) rest → Run same old new o' n' (length old) (length new) (joined o' n' kind' po' pn' hd' hi' rest)) → (k : Bool) → eqb kind 1 ≡ k
+          → Run same old new o n (length old) (length new) (joined o n kind po pn hd hi (Equal a b len ∷ rest))
+      go ih true e =
+          let k1 : kind ≡ 1 = grind only (e) in
+          let q = p.1 k1 in
+          let st = r.0 in
+          let agree : AgreeAt same old new (o + po) (n + po) len =
+              subst (λ x. AgreeAt same old new (o + po) (n + x) len) (sym q.1) st.4 in
+          let p' : Pending same old new o n 1 (po + len) (pn + len) hd hi =
+              ( λ z. absurd omega
+              , λ _. (agree_join o n po len q.0 agree, omega (q.1))
+              , omega (st.2)
+              , omega (st.3)
+              , λ z. absurd omega
+              , omega ) in
+          via o n _ _ (rw e refl) (ih o n 1 (po + len) (pn + len) hd hi p'
+            (run_from (o + po + len) (n + pn + len) (o + (po + len)) (n + (pn + len)) (length old) (length new) rest
+              omega omega r.1))
+      go ih false e =
+          let st = r.0 in
+          let p' : Pending same old new (o + po) (n + pn) 1 len len false false =
+              (λ z. absurd omega, λ _. (st.4, refl), st.2, st.3, λ z. absurd omega, omega) in
+          via o n _ _ (rw e refl) (run_append o n (o + po) (n + pn) (length old) (length new) (flushed o n kind po pn hd hi)
+            (joined (o + po) (n + pn) 1 len len false false rest)
+            (flush_run o n kind po pn hd hi p)
+            (ih (o + po) (n + pn) 1 len len false false p' r.1))
+  joined_run o n kind po pn hd hi (Delete a old_len b ∷ rest) p r = go (λ o' n' kind' po' pn' hd' hi'. joined_run o' n' kind' po' pn' hd' hi' rest) (eqb kind 1) refl
+    where
+      go : (ih : (o' n' kind' po' pn' : ℕ) (hd' hi' : Bool) → Pending same old new o' n' kind' po' pn' hd' hi' → Run same old new (o' + po') (n' + pn') (length old) (length new) rest → Run same old new o' n' (length old) (length new) (joined o' n' kind' po' pn' hd' hi' rest)) → (k : Bool) → eqb kind 1 ≡ k
+          → Run same old new o n (length old) (length new) (joined o n kind po pn hd hi (Delete a old_len b ∷ rest))
+      go ih true e =
+          let st = r.0 in
+          let p' : Pending same old new (o + po) (n + pn) 2 old_len 0 true hi =
+              ( λ z. absurd omega
+              , λ z. absurd omega
+              , st.2
+              , omega (p.3)
+              , λ _. ((λ z. absurd (cc only (z))), (λ _. refl))
+              , omega ) in
+          via o n _ _ (rw e refl) (run_append o n (o + po) (n + pn) (length old) (length new) (flushed o n kind po pn hd hi)
+            (joined (o + po) (n + pn) 2 old_len 0 true hi rest)
+            (flush_run o n kind po pn hd hi p)
+            (ih (o + po) (n + pn) 2 old_len 0 true hi p' r.1))
+      go ih false e =
+          let st = r.0 in
+          let ways : (kind ≡ 0) ⊎ (kind ≡ 2) = grind only (e, p.5) in
+          let empty : hi ≡ false → pn ≡ 0 =
+              elim ways [ | inl k0 ↦ λ _. (p.0 k0).1 | inr k2 ↦ (p.4 k2).1 ] in
+          let p' : Pending same old new o n 2 (po + old_len) pn true hi =
+              ( λ z. absurd omega
+              , λ z. absurd omega
+              , omega (st.2)
+              , p.3
+              , λ _. ((λ z. absurd (cc only (z))), empty)
+              , omega ) in
+          via o n _ _ (rw e refl) (ih o n 2 (po + old_len) pn true hi p'
+            (run_from (o + po + old_len) (n + pn + 0) (o + (po + old_len)) (n + pn) (length old) (length new) rest
+              omega omega r.1))
+  joined_run o n kind po pn hd hi (Insert a b new_len ∷ rest) p r = go (λ o' n' kind' po' pn' hd' hi'. joined_run o' n' kind' po' pn' hd' hi' rest) (eqb kind 1) refl
+    where
+      go : (ih : (o' n' kind' po' pn' : ℕ) (hd' hi' : Bool) → Pending same old new o' n' kind' po' pn' hd' hi' → Run same old new (o' + po') (n' + pn') (length old) (length new) rest → Run same old new o' n' (length old) (length new) (joined o' n' kind' po' pn' hd' hi' rest)) → (k : Bool) → eqb kind 1 ≡ k
+          → Run same old new o n (length old) (length new) (joined o n kind po pn hd hi (Insert a b new_len ∷ rest))
+      go ih true e =
+          let st = r.0 in
+          let p' : Pending same old new (o + po) (n + pn) 2 0 new_len hd true =
+              ( λ z. absurd omega
+              , λ z. absurd omega
+              , omega (p.2)
+              , st.2
+              , λ _. ((λ _. refl), (λ z. absurd (cc only (z))))
+              , omega ) in
+          via o n _ _ (rw e refl) (run_append o n (o + po) (n + pn) (length old) (length new) (flushed o n kind po pn hd hi)
+            (joined (o + po) (n + pn) 2 0 new_len hd true rest)
+            (flush_run o n kind po pn hd hi p)
+            (ih (o + po) (n + pn) 2 0 new_len hd true p' r.1))
+      go ih false e =
+          let st = r.0 in
+          let ways : (kind ≡ 0) ⊎ (kind ≡ 2) = grind only (e, p.5) in
+          let empty : hd ≡ false → po ≡ 0 =
+              elim ways [ | inl k0 ↦ λ _. (p.0 k0).0 | inr k2 ↦ (p.4 k2).0 ] in
+          let p' : Pending same old new o n 2 po (pn + new_len) hd true =
+              ( λ z. absurd omega
+              , λ z. absurd omega
+              , p.2
+              , omega (st.2)
+              , λ _. (empty, (λ z. absurd (cc only (z))))
+              , omega ) in
+          via o n _ _ (rw e refl) (ih o n 2 po (pn + new_len) hd true p'
+            (run_from (o + po + 0) (n + pn + new_len) (o + po) (n + (pn + new_len)) (length old) (length new) rest
+              omega omega r.1))
+  joined_run o n kind po pn hd hi (Replace a old_len b new_len ∷ rest) p r =
+      let st = r.0 in
+      let p' : Pending same old new (o + po + old_len) (n + pn + new_len) 0 0 0 false false =
+          (λ _. (refl, refl), λ z. absurd omega, omega (st.2), omega (st.3), λ z. absurd omega, omega) in
+      run_append o n (o + po) (n + pn) (length old) (length new) (flushed o n kind po pn hd hi)
+        (Replace (o + po) old_len (n + pn) new_len
+          ∷ joined (o + po + old_len) (n + pn + new_len) 0 0 0 false false rest)
+        (flush_run o n kind po pn hd hi p)
+        ( (refl, refl, st.2, st.3)
+        , joined_run (o + po + old_len) (n + pn + new_len) 0 0 0 false false rest p'
+            (run_from (o + po + old_len) (n + pn + new_len) (o + po + old_len + 0) (n + pn + new_len + 0)
+              (length old) (length new) rest omega omega r.1) )

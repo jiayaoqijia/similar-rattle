@@ -1,0 +1,46 @@
+-- Copyright 2026 The similar-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Texts cut into pieces, and what the operations of a diff take from each side.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.similar.types use Delete, DiffOp, Equal, Insert, Replace
+from native.List use drop, length, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from RattleGenerated.Prelude use ◌&&◌
+from native.Bool use ltb
+from std.Bool use Bool, true
+from Rattle.similar.specs.Scripts use new_count, old_count
+from RattleOwnership.References use RefValue
+
+-- The pieces joined
+abbrev pub flat : List (RefValue (List ℕ)) → List ℕ
+flat [] = []
+flat (piece ∷ rest) = piece.now ++ flat rest
+
+-- No piece is empty
+abbrev pub none_empty : List (RefValue (List ℕ)) → Bool
+none_empty [] = true
+none_empty (piece ∷ rest) = ltb 0 (length piece.now) && none_empty rest
+
+-- Where an operation starts on each side
+abbrev pub old_start : DiffOp → ℕ
+old_start (Equal old_index _ _) = old_index
+old_start (Delete old_index _ _) = old_index
+old_start (Insert old_index _ _) = old_index
+old_start (Replace old_index _ _ _) = old_index
+
+abbrev pub new_start : DiffOp → ℕ
+new_start (Equal _ new_index _) = new_index
+new_start (Delete _ _ new_index) = new_index
+new_start (Insert _ new_index _) = new_index
+new_start (Replace _ _ new_index _) = new_index
+
+-- What the operations take from the old list and from the new list, in order
+abbrev pub from_old {𝓁} : {A : Type 𝓁} → List A → List DiffOp → List A
+from_old old [] = []
+from_old old (op ∷ rest) = take (old_count op) (drop (old_start op) old) ++ from_old old rest
+
+abbrev pub from_new {𝓁} : {A : Type 𝓁} → List A → List DiffOp → List A
+from_new new [] = []
+from_new new (op ∷ rest) = take (new_count op) (drop (new_start op) new) ++ from_new new rest

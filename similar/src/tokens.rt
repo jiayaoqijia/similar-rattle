@@ -1,0 +1,137 @@
+// Copyright 2026 The similar-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Cutting a text into lines, words or characters. The pieces, joined, give the text back.
+
+/// What a text is cut into.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Unit {
+    /// Lines, each with its ending: `\n`, `\r\n` or a lone `\r`.
+    Lines,
+    /// Runs of white space and runs of anything else.
+    Words,
+    /// Characters.
+    Chars,
+}
+
+/// Whether a byte goes on past the first of a character.
+fn is_continuation(byte: u8) -> bool {
+    byte & 0xC0 == 0x80
+}
+
+/// How many bytes the character at `at` takes.
+fn width(bytes: &[u8], at: usize) -> usize
+    requires { at < length bytes.now }
+    ensures { (1 ≤ result) × (at + result ≤ length bytes.now) }
+{
+    let mut end = at + 1;
+    while end < bytes.len() && is_continuation(bytes[end]) && end - at < 4 {
+        end += 1;
+    }
+    end - at
+}
+
+/// Whether the character at `at` is white space, as `char::is_whitespace` says.
+fn is_space(bytes: &[u8], at: usize) -> bool
+    requires { at < length bytes.now }
+{
+    let b0 = bytes[at];
+    if b0 < 0x80 {
+        return (b0 >= 9 && b0 <= 13) || b0 == 32;
+    }
+    let b1 = if at + 1 < bytes.len() { bytes[at + 1] } else { 0 };
+    let b2 = if at + 2 < bytes.len() { bytes[at + 2] } else { 0 };
+    if b0 == 0xC2 {
+        return b1 == 0x85 || b1 == 0xA0;
+    }
+    if b0 == 0xE1 {
+        return b1 == 0x9A && b2 == 0x80;
+    }
+    if b0 == 0xE2 {
+        if b1 == 0x80 {
+            return b2 <= 0x8A || b2 == 0xA8 || b2 == 0xA9 || b2 == 0xAF;
+        }
+        return b1 == 0x81 && b2 == 0x9F;
+    }
+    b0 == 0xE3 && b1 == 0x80 && b2 == 0x80
+}
+
+/// Where the first piece of `bytes` ends.
+fn piece_end(bytes: &[u8], unit: Unit) -> usize {
+    if bytes.len() == 0 {
+        return 0;
+    }
+    match unit {
+        Unit::Chars => width(bytes, 0),
+        Unit::Lines => {
+            let mut i = 0;
+            while i < bytes.len() {
+                if bytes[i] == b'\n' {
+                    return i + 1;
+                }
+                if bytes[i] == b'\r' {
+                    if i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+                        return i + 2;
+                    }
+                    return i + 1;
+                }
+                i += 1;
+            }
+            bytes.len()
+        }
+        Unit::Words => {
+            let first = is_space(bytes, 0);
+            let mut i = width(bytes, 0);
+            while i < bytes.len() && is_space(bytes, i) == first {
+                i += width(bytes, i);
+            }
+            i
+        }
+    }
+}
+
+/// The pieces of `text`, in order.
+pub fn tokenize<'a>(text: &'a str, unit: Unit) -> Vec<&'a str>
+    ensures rebuilds { specs.flat result ≡ text.now }
+    ensures nonempty { specs.none_empty result ≡ true }
+{
+    let mut pieces: Vec<&'a str> = Vec::new();
+    let mut rest = text;
+    while rest.len() > 0 {
+        let end = piece_end(rest.as_bytes(), unit);
+        if end > 0 && rest.is_char_boundary(end) {
+            let (piece, after) = rest.split_at(end);
+            prove! { 0 < length piece.now };
+            pieces.push(piece);
+            rest = after;
+        } else {
+            pieces.push(rest);
+            break;
+        }
+    }
+    pieces
+}
+
+/// The lines of `text`, each with its ending.
+pub fn tokenize_lines<'a>(text: &'a str) -> Vec<&'a str>
+    ensures rebuilds { specs.flat result ≡ text.now }
+    ensures nonempty { specs.none_empty result ≡ true }
+{
+    tokenize(text, Unit::Lines)
+}
+
+/// The words of `text`, and the runs of white space between them.
+pub fn tokenize_words<'a>(text: &'a str) -> Vec<&'a str>
+    ensures rebuilds { specs.flat result ≡ text.now }
+    ensures nonempty { specs.none_empty result ≡ true }
+{
+    tokenize(text, Unit::Words)
+}
+
+/// The characters of `text`.
+pub fn tokenize_chars<'a>(text: &'a str) -> Vec<&'a str>
+    ensures rebuilds { specs.flat result ≡ text.now }
+    ensures nonempty { specs.none_empty result ≡ true }
+{
+    tokenize(text, Unit::Chars)
+}

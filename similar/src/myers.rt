@@ -1,0 +1,535 @@
+// Copyright 2026 The similar-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Myers' diff algorithm, by halving at a middle snake, as `similar`'s raw mode has it.
+
+use crate::DiffOp;
+
+/// How many elements from the starts agree.
+pub(crate) fn common_prefix_len<T: PartialEq>(old: &[T], os: usize, oe: usize, new: &[T], ns: usize, ne: usize) -> usize
+    requires { (os ≤ oe) × (oe ≤ length old.now) × (ns ≤ ne) × (ne ≤ length new.now) }
+    ensures bounds { (os + result ≤ oe) × (ns + result ≤ ne) }
+    ensures agree { specs.AgreeAt T-PartialEq.eq old.now new.now os ns result }
+{
+    let max_len = if oe - os < ne - ns { oe - os } else { ne - ns };
+    let mut matched = 0;
+    while matched < max_len && old[os + matched] == new[ns + matched] {
+        matched += 1;
+    }
+    matched
+}
+
+/// How many elements before the ends agree.
+pub(crate) fn common_suffix_len<T: PartialEq>(old: &[T], os: usize, oe: usize, new: &[T], ns: usize, ne: usize) -> usize
+    requires { (os ≤ oe) × (oe ≤ length old.now) × (ns ≤ ne) × (ne ≤ length new.now) }
+    ensures bounds { (os + result ≤ oe) × (ns + result ≤ ne) }
+    ensures agree { specs.AgreeAt T-PartialEq.eq old.now new.now (oe - result) (ne - result) result }
+{
+    let max_len = if oe - os < ne - ns { oe - os } else { ne - ns };
+    let mut matched = 0;
+    while matched < max_len && old[oe - 1 - matched] == new[ne - 1 - matched] {
+        matched += 1;
+    }
+    matched
+}
+
+/// Half the most edits that the search can need, and one more, as `similar` has it.
+fn max_d(len1: usize, len2: usize) -> usize
+    requires { len1 + len2 < 2 ^ 63 }
+    ensures { result ≡ (len1 + len2 + 1) / 2 + 1 }
+{
+    (len1 + len2 + 1) / 2 + 1
+}
+
+/// The diagonal's new place for old place `x`, if it is not negative: `x - k`, where `k = idx - off`.
+fn on_diagonal(x: usize, off: usize, idx: usize) -> Option<usize> {
+    match x.checked_add(off) {
+        Some(sum) => {
+            if sum >= idx {
+                Some(sum - idx)
+            } else {
+                None
+            }
+        }
+        None => None,
+    }
+}
+
+/// A place where a shortest path through the edit graph crosses the middle. `vf` and `vb` hold the furthest
+/// places on diagonal `k` at `k + off`.
+fn find_middle_snake<T: PartialEq>(
+    old: &[T],
+    os: usize,
+    oe: usize,
+    new: &[T],
+    ns: usize,
+    ne: usize,
+    vf: &mut Vec<usize>,
+    vb: &mut Vec<usize>,
+    off: usize,
+) -> Option<(usize, usize)>
+    requires { (os < oe) × (oe ≤ length old.now) × (ns < ne) × (ne ≤ length new.now) }
+    requires { (length vf.old ≡ 2 * off) × (length vb.old ≡ 2 * off) × ((oe - os + ne - ns + 1) / 2 + 1 ≤ off) }
+    requires { off < 2 ^ 60 }
+    ensures { (length vf.new ≡ 2 * off) × (length vb.new ≡ 2 * off) }
+{
+    let n = oe - os;
+    let m = ne - ns;
+    let odd = (n + m) % 2 == 1;
+    vf[off + 1] = 0;
+    vb[off + 1] = 0;
+    let d_max = max_d(n, m);
+    let mut d = 0;
+    while d < d_max {
+        // The forward paths, on diagonals `k = d - 2 * j`
+        let mut j = 0;
+        while j <= d {
+            let idx = off + d - 2 * j;
+            let x0 = if j == d || (j != 0 && vf[idx - 1] < vf[idx + 1]) {
+                vf[idx + 1]
+            } else {
+                vf[idx - 1].saturating_add(1)
+            };
+            let mut x = x0;
+            let y0 = on_diagonal(x0, off, idx);
+            if let Some(y) = y0 {
+                if x < n && y < m {
+                    x += common_prefix_len(old, os + x, oe, new, ns + y, ne);
+                }
+            }
+            vf[idx] = x;
+            // Only when `n - m` is odd, and diagonal `k - delta` of the backward search has been reached
+            if odd && d >= 1 {
+                let r = reverse_index(idx, off, n, m, d - 1);
+                if let Some(r) = r {
+                    if x >= n || vb[r] >= n - x {
+                        if let Some(y) = y0 {
+                            if x0 <= n && y <= m {
+                                return Some((x0 + os, y + ns));
+                            }
+                        }
+                    }
+                }
+            }
+            j += 1;
+        }
+
+        // The backward paths
+        let mut j = 0;
+        while j <= d {
+            let idx = off + d - 2 * j;
+            let mut x = if j == d || (j != 0 && vb[idx - 1] < vb[idx + 1]) {
+                vb[idx + 1]
+            } else {
+                vb[idx - 1].saturating_add(1)
+            };
+            let mut y = on_diagonal(x, off, idx);
+            if let Some(y0) = y {
+                if x < n && y0 < m {
+                    let advance = common_suffix_len(old, os, oe - x, new, ns, ne - y0);
+                    x += advance;
+                    y = Some(y0 + advance);
+                }
+            }
+            vb[idx] = x;
+            if !odd {
+                let r = reverse_index(idx, off, n, m, d);
+                if let Some(r) = r {
+                    if x >= n || vf[r] >= n - x {
+                        if let Some(y) = y {
+                            if x <= n && y <= m {
+                                return Some((n - x + os, m - y + ns));
+                            }
+                        }
+                    }
+                }
+            }
+            j += 1;
+        }
+        d += 1;
+    }
+    None
+}
+
+/// The place of diagonal `-(k - delta)` of the other search, if `|k - delta| ≤ limit`.
+fn reverse_index(idx: usize, off: usize, n: usize, m: usize, limit: usize) -> Option<usize>
+    requires { (idx < 2 * off) × (limit < off) × (n < 2 ^ 62) × (m < 2 ^ 62) × (off < 2 ^ 62) }
+    ensures { (r : ℕ) → result ≡ Some r → (off - limit ≤ r) × (r ≤ off + limit) }
+{
+    if idx + m >= off + n {
+        let kd = idx + m - off - n;
+        if kd <= limit { Some(off - kd) } else { None }
+    } else {
+        let kd = off + n - idx - m;
+        if kd <= limit { Some(off + kd) } else { None }
+    }
+}
+
+/// Appends `Equal` if `len` is not 0.
+fn push_equal(out: &mut Vec<DiffOp>, o: usize, n: usize, len: usize)
+    ensures {
+        ((len ≡ 0) × (out.new ≡ out.old)) ⊎ ((0 < len) × (out.new ≡ out.old ++ [ specs.equal o n len ]))
+    }
+{
+    if len > 0 {
+        out.push(DiffOp::Equal { old_index: o, new_index: n, len });
+    }
+}
+
+/// Appends `Delete` for the old part and then `Insert` for the new part, each only if it is not empty.
+fn push_change(out: &mut Vec<DiffOp>, os: usize, oe: usize, ns: usize, ne: usize)
+    requires { (os ≤ oe) × (ns ≤ ne) }
+    ensures { out.new ≡ out.old ++ specs.change os oe ns ne }
+{
+    if os < oe {
+        out.push(DiffOp::Delete { old_index: os, old_len: oe - os, new_index: ns });
+    }
+    if ns < ne {
+        out.push(DiffOp::Insert { old_index: oe, new_index: ns, new_len: ne - ns });
+    }
+}
+
+/// Whether halving at old place `a` and new place `b` leaves two smaller parts.
+fn is_inside(a: usize, b: usize, os: usize, oe: usize, ns: usize, ne: usize) -> bool
+    ensures {
+        result ≡ true → (os ≤ a) × (a ≤ oe) × (ns ≤ b) × (b ≤ ne) × (os + ns < a + b) × (a + b < oe + ne)
+    }
+{
+    os <= a && a <= oe && ns <= b && b <= ne && (a != os || b != ns) && (a != oe || b != ne)
+}
+
+/// A cell of the table, or 0 past its end.
+fn cell(dp: &Vec<u8>, at: usize) -> u8 {
+    match dp.get(at) {
+        Some(value) => *value,
+        None => 0,
+    }
+}
+
+/// The crate's exact script for a small side against a large one: the longest common subsequence, from a table, read
+/// off as it does. Gives `None` where the crate doesn't use it.
+fn small_side_script<T: PartialEq>(old: &[T], os: usize, oe: usize, new: &[T], ns: usize, ne: usize) -> Option<Vec<DiffOp>>
+    requires { (os ≤ oe) × (oe ≤ length old.now) × (ns ≤ ne) × (ne ≤ length new.now) }
+{
+    let n = oe - os;
+    let m = ne - ns;
+    let small = if n < m { n } else { m };
+    let large = if n < m { m } else { n };
+    if small == 0 || small > 64 || large < 512 || n.saturating_mul(m) > 64_000_000 {
+        return None;
+    }
+    let small_old = n <= m;
+    let width = m + 1;
+    let mut dp: Vec<u8> = vec![0; (n + 1).saturating_mul(width)];
+    let mut i = n;
+    while i > 0 {
+        i -= 1;
+        let row = i.saturating_mul(width);
+        let next_row = (i + 1).saturating_mul(width);
+        let mut j = m;
+        while j > 0 {
+            j -= 1;
+            let value = if new[ns + j] == old[os + i] {
+                cell(&dp, next_row.saturating_add(j + 1)).saturating_add(1)
+            } else {
+                let down = cell(&dp, next_row.saturating_add(j));
+                let right = cell(&dp, row.saturating_add(j + 1));
+                if down > right { down } else { right }
+            };
+            let at = row.saturating_add(j);
+            if at < dp.len() {
+                dp[at] = value;
+            }
+        }
+    }
+    let mut script: Vec<DiffOp> = Vec::new();
+    let mut i: usize = 0;
+    let mut j: usize = 0;
+    while i < n && j < m {
+        let (start_i, start_j) = (i, j);
+        let diagonal = new[ns + j] == old[os + i]
+            && cell(&dp, i.saturating_mul(width).saturating_add(j))
+                == cell(&dp, (i + 1).saturating_mul(width).saturating_add(j + 1)).saturating_add(1);
+        let down = cell(&dp, (i + 1).saturating_mul(width).saturating_add(j));
+        let right = cell(&dp, i.saturating_mul(width).saturating_add(j + 1));
+        if diagonal {
+            'run: while i < n && j < m {
+                let on = new[ns + j] == old[os + i]
+                    && cell(&dp, i.saturating_mul(width).saturating_add(j))
+                        == cell(&dp, (i + 1).saturating_mul(width).saturating_add(j + 1)).saturating_add(1);
+                if !on {
+                    break 'run;
+                }
+                i += 1;
+                j += 1;
+            }
+            script.push(DiffOp::Equal { old_index: os + start_i, new_index: ns + start_j, len: i - start_i });
+        } else if (small_old && down >= right) || (!small_old && down > right) {
+            'gone: while i < n {
+                if j >= m {
+                    i = n;
+                    break 'gone;
+                }
+                let on = new[ns + j] == old[os + i]
+                    && cell(&dp, i.saturating_mul(width).saturating_add(j))
+                        == cell(&dp, (i + 1).saturating_mul(width).saturating_add(j + 1)).saturating_add(1);
+                if on {
+                    break 'gone;
+                }
+                let d = cell(&dp, (i + 1).saturating_mul(width).saturating_add(j));
+                let r = cell(&dp, i.saturating_mul(width).saturating_add(j + 1));
+                if (small_old && d >= r) || (!small_old && d > r) {
+                    i += 1;
+                } else {
+                    break 'gone;
+                }
+            }
+            script.push(DiffOp::Delete { old_index: os + start_i, old_len: i - start_i, new_index: ns + j });
+        } else {
+            'come: while j < m {
+                if i >= n {
+                    j = m;
+                    break 'come;
+                }
+                let on = new[ns + j] == old[os + i]
+                    && cell(&dp, i.saturating_mul(width).saturating_add(j))
+                        == cell(&dp, (i + 1).saturating_mul(width).saturating_add(j + 1)).saturating_add(1);
+                if on {
+                    break 'come;
+                }
+                let d = cell(&dp, (i + 1).saturating_mul(width).saturating_add(j));
+                let r = cell(&dp, i.saturating_mul(width).saturating_add(j + 1));
+                if (small_old && d < r) || (!small_old && d <= r) {
+                    j += 1;
+                } else {
+                    break 'come;
+                }
+            }
+            script.push(DiffOp::Insert { old_index: os + i, new_index: ns + start_j, new_len: j - start_j });
+        }
+        if i == start_i && j == start_j {
+            return None;
+        }
+    }
+    if i < n {
+        script.push(DiffOp::Delete { old_index: os + i, old_len: n - i, new_index: ns + j });
+    }
+    if j < m {
+        script.push(DiffOp::Insert { old_index: os + i, new_index: ns + j, new_len: m - j });
+    }
+    Some(script)
+}
+
+/// Whether `ops` lead from old place `os` and new place `ns` to `oe` and `ne`, as a script does.
+fn checked_run<T: PartialEq>(old: &[T], new: &[T], os: usize, ns: usize, oe: usize, ne: usize, ops: &[DiffOp]) -> bool
+    ensures { result ≡ true → specs.Run T-PartialEq.eq old.now new.now os ns oe ne ops.now }
+{
+    let mut o = os;
+    let mut n = ns;
+    if o > old.len() || n > new.len() {
+        return false;
+    }
+    for op in ops {
+        let (index, old_len, new_index, new_len, equal) = match *op {
+            DiffOp::Equal { old_index, new_index, len } => (old_index, len, new_index, len, true),
+            DiffOp::Delete { old_index, old_len, new_index } => (old_index, old_len, new_index, 0, false),
+            DiffOp::Insert { old_index, new_index, new_len } => (old_index, 0, new_index, new_len, false),
+            DiffOp::Replace { old_index, old_len, new_index, new_len } => (old_index, old_len, new_index, new_len, false),
+        };
+        if index != o || new_index != n || old_len > old.len() - o || new_len > new.len() - n {
+            return false;
+        }
+        if equal && common_prefix_len(old, o, o + old_len, new, n, n + new_len) != old_len {
+            return false;
+        }
+        o += old_len;
+        n += new_len;
+    }
+    o == oe && n == ne
+}
+
+/// Appends the crate's exact script for a small side, if it uses one there, and says whether it did.
+fn small_side_into<T: PartialEq>(old: &[T], os: usize, oe: usize, new: &[T], ns: usize, ne: usize, out: &mut Vec<DiffOp>) -> bool
+    requires { (os ≤ oe) × (oe ≤ length old.now) × (ns ≤ ne) × (ne ≤ length new.now) }
+    ensures {
+        ((result ≡ false) × (out.new ≡ out.old))
+          ⊎ ((result ≡ true)
+            × ((s : List types.DiffOp) × (out.new ≡ out.old ++ s) × specs.Run T-PartialEq.eq old.now new.now os ns oe ne s))
+    }
+{
+    let Some(script) = small_side_script(old, os, oe, new, ns, ne) else { return false };
+    if !checked_run(old, new, os, ns, oe, ne, &script) {
+        return false;
+    }
+    for op in &script {
+        out.push(*op);
+    }
+    true
+}
+
+/// The crate's front anchor: past 1 to 4 elements at the start of the longer side, a run of at least 96 equal ones.
+/// Gives how many elements of each side come before the run, or `(0, 0)` if there is no such run.
+fn front_anchor<T: PartialEq>(old: &[T], os: usize, oe: usize, new: &[T], ns: usize, ne: usize) -> (usize, usize)
+    requires { (os ≤ oe) × (oe ≤ length old.now) × (ns ≤ ne) × (ne ≤ length new.now) }
+    ensures { (result.0 ≤ oe - os) × (result.1 ≤ ne - ns) }
+{
+    let old_len = oe - os;
+    let new_len = ne - ns;
+    if old_len <= 96 || new_len <= 96 {
+        return (0, 0);
+    }
+    let small = if old_len < new_len { old_len } else { new_len };
+    let large = if old_len < new_len { new_len } else { old_len };
+    if large < small.saturating_mul(2) {
+        return (0, 0);
+    }
+    let max_old_skip = if old_len - 1 < 4 { old_len - 1 } else { 4 };
+    let max_new_skip = if new_len - 1 < 4 { new_len - 1 } else { 4 };
+    let prefer_insert = new_len > old_len;
+    let prefer_delete = old_len > new_len;
+    let mut found = false;
+    let mut done = false;
+    let mut best_old: usize = 0;
+    let mut best_new: usize = 0;
+    let mut best_common: usize = 0;
+    for old_skip in 0..max_old_skip + 1 {
+        if done {
+            break;
+        }
+        for new_skip in 0..max_new_skip + 1 {
+            if done {
+                break;
+            }
+            let one_sided = (old_skip == 0) != (new_skip == 0);
+            let right_side = !(prefer_insert && old_skip != 0) && !(prefer_delete && new_skip != 0);
+            if one_sided && right_side && new[ns + new_skip] == old[os + old_skip] {
+                let common = common_prefix_len(old, os + old_skip, oe, new, ns + new_skip, ne);
+                if common >= 96 {
+                    let span = if old_skip > new_skip { old_skip } else { new_skip };
+                    let best_span = if best_old > best_new { best_old } else { best_new };
+                    let better = !found
+                        || common > best_common
+                        || (common == best_common
+                            && (span < best_span
+                                || (span == best_span
+                                    && (old_skip > best_old || (old_skip == best_old && new_skip > best_new)))));
+                    if common >= 96 * 8 || better {
+                        found = true;
+                        best_old = old_skip;
+                        best_new = new_skip;
+                        best_common = common;
+                    }
+                    if common >= 96 * 8 {
+                        done = true;
+                    }
+                }
+            }
+        }
+    }
+    if found { (best_old, best_new) } else { (0, 0) }
+}
+
+/// Appends the operations from old place `os` and new place `ns` to `oe` and `ne`.
+fn conquer<T: PartialEq>(
+    old: &[T],
+    os: usize,
+    oe: usize,
+    new: &[T],
+    ns: usize,
+    ne: usize,
+    vf: &mut Vec<usize>,
+    vb: &mut Vec<usize>,
+    off: usize,
+    out: &mut Vec<DiffOp>,
+)
+    requires { (os ≤ oe) × (oe ≤ length old.now) × (ns ≤ ne) × (ne ≤ length new.now) }
+    requires { (length vf.old ≡ 2 * off) × (length vb.old ≡ 2 * off) × ((oe - os + ne - ns + 1) / 2 + 1 ≤ off) }
+    requires { off < 2 ^ 60 }
+    ensures { (length vf.new ≡ 2 * off) × (length vb.new ≡ 2 * off) }
+    ensures script {
+        (s : List types.DiffOp) × (out.new ≡ out.old ++ s) × specs.Run T-PartialEq.eq old.now new.now os ns oe ne s
+    }
+{
+    let prefix = common_prefix_len(old, os, oe, new, ns, ne);
+    push_equal(out, os, ns, prefix);
+    let os2 = os + prefix;
+    let ns2 = ns + prefix;
+    prove! {
+        (s : List types.DiffOp) × (out.old ≡ args.out.old ++ s) × specs.Run T-PartialEq.eq old.now new.now os ns os2 ns2 s
+    };
+    let suffix = common_suffix_len(old, os2, oe, new, ns2, ne);
+    let oe2 = oe - suffix;
+    let ne2 = ne - suffix;
+
+    // Runs that the front anchor finds
+    let mut os3 = os2;
+    let mut ns3 = ns2;
+    while os3 < oe2 && ns3 < ne2 {
+        let (so, sn) = front_anchor(old, os3, oe2, new, ns3, ne2);
+        if so == 0 && sn == 0 {
+            break;
+        }
+        let common = common_prefix_len(old, os3 + so, oe2, new, ns3 + sn, ne2);
+        push_change(out, os3, os3 + so, ns3, ns3 + sn);
+        push_equal(out, os3 + so, ns3 + sn, common);
+        os3 = os3 + so + common;
+        ns3 = ns3 + sn + common;
+    }
+    if small_side_into(old, os3, oe2, new, ns3, ne2, out) {
+        os3 = oe2;
+        ns3 = ne2;
+    }
+    prove! {
+        (os3 ≤ oe2) × (ns3 ≤ ne2) × (os ≤ os3) × (ns ≤ ns3)
+          × ((s : List types.DiffOp) × (out.old ≡ args.out.old ++ s) × specs.Run T-PartialEq.eq old.now new.now os ns os3 ns3 s)
+    };
+
+    let split = if os3 < oe2 && ns3 < ne2 {
+        find_middle_snake(old, os3, oe2, new, ns3, ne2, vf, vb, off)
+    } else {
+        None
+    };
+    let (a, b) = match split {
+        Some(place) => place,
+        None => (os3, ns3),
+    };
+    prove! {
+        (s : List types.DiffOp) × (out.old ≡ args.out.old ++ s) × specs.Run T-PartialEq.eq old.now new.now os ns os3 ns3 s
+    };
+    if is_inside(a, b, os3, oe2, ns3, ne2) {
+        conquer(old, os3, a, new, ns3, b, vf, vb, off, out);
+        conquer(old, a, oe2, new, b, ne2, vf, vb, off, out);
+    } else {
+        push_change(out, os3, oe2, ns3, ne2);
+    }
+    prove! {
+        (s : List types.DiffOp) × (out.old ≡ args.out.old ++ s) × specs.Run T-PartialEq.eq old.now new.now os ns oe2 ne2 s
+    };
+    push_equal(out, oe2, ne2, suffix);
+}
+
+/// The operations that turn `old` into `new`, before they are joined and moved.
+pub(crate) fn diff<T: PartialEq>(old: &[T], new: &[T]) -> Vec<DiffOp>
+    ensures { specs.Diff T-PartialEq.eq old.now new.now result }
+{
+    let mut out = Vec::new();
+    let n = old.len();
+    let m = new.len();
+    let prefix = common_prefix_len(old, 0, n, new, 0, m);
+    push_equal(&mut out, 0, 0, prefix);
+    prove! { (s : List types.DiffOp) × (out ≡ s) × specs.Run T-PartialEq.eq old.now new.now 0 0 prefix prefix s };
+    let suffix = common_suffix_len(old, prefix, n, new, prefix, m);
+    let oe = n - suffix;
+    let ne = m - suffix;
+    if prefix < oe && prefix < ne && n < 1 << 58 && m < 1 << 58 {
+        let off = max_d(oe - prefix, ne - prefix);
+        let mut vf = vec![0; 2 * off];
+        let mut vb = vec![0; 2 * off];
+        conquer(old, prefix, oe, new, prefix, ne, &mut vf, &mut vb, off, &mut out);
+    } else {
+        push_change(&mut out, prefix, oe, prefix, ne);
+    }
+    prove! { (s : List types.DiffOp) × (out ≡ s) × specs.Run T-PartialEq.eq old.now new.now 0 0 oe ne s };
+    push_equal(&mut out, oe, ne, suffix);
+    out
+}

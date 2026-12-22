@@ -1,0 +1,12 @@
+{
+  "name": "similar-rattle",
+  "version": "0.1.0",
+  "description": "Use similar-rattle, a proved text and sequence diff for Rattle: Myers diff over lines, words, characters or any list, with a proof that the operations rebuild both texts, plus ratios and the unified format.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/similar-rattle",
+  "repository": "https://github.com/jiayaoqijia/similar-rattle"
+}

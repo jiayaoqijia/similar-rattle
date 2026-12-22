@@ -1,0 +1,181 @@
+-- Copyright 2026 The similar-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps, and why it ends.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.similar.crate.given use
+    myers-checked_run-given, myers-conquer-given, myers-front_anchor-given, myers-small_side_into-given,
+    myers-small_side_script-given,
+    output-push_number-given, output-quotient-given, tokens-piece_end-given, tokens-tokenize-given, tokens-width-given,
+    compact-is_diff-given, compact-normalize-given, compact-shift_all-given, compact-shift_down-given, compact-shift_up-given,
+    myers-common_prefix_len-given, myers-common_suffix_len-given, myers-find_middle_snake-given, replace-joined-given
+use Rattle.similar.crate.given as given
+from Rattle.similar.specs use flat, none_empty, AgreeAt, Diff, Pending, Run, joined, new_total, old_total
+from RattleGenerated.Prelude use ⊤
+from std.Bool use false, true
+from std.List use List, ◌++◌
+from Rattle.similar.types use DiffOp
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub myers-common_prefix_len {𝓁} : (generics : _) → myers-common_prefix_len-given {𝓁, _} generics
+myers-common_prefix_len generics = record {
+  loop-matched = λ now.
+      (now.matched ≤ now.max_len) × (now.max_len ≤ now.args.oe - now.os) × (now.max_len ≤ now.args.ne - now.ns)
+      × AgreeAt generics.T-PartialEq.eq now.old.now now.new.now now.os now.ns now.matched;
+  loop-matched-measure = λ now. now.max_len - now.matched;
+}
+
+abbrev pub myers-common_suffix_len {𝓁} : (generics : _) → myers-common_suffix_len-given {𝓁, _} generics
+myers-common_suffix_len generics = record {
+  loop-matched = λ now.
+      (now.matched ≤ now.max_len) × (now.max_len ≤ now.oe - now.args.os) × (now.max_len ≤ now.ne - now.args.ns)
+      × AgreeAt generics.T-PartialEq.eq now.old.now now.new.now (now.oe - now.matched) (now.ne - now.matched) now.matched;
+  loop-matched-measure = λ now. now.max_len - now.matched;
+}
+
+abbrev pub myers-find_middle_snake {𝓁} : (generics : _) → myers-find_middle_snake-given {𝓁, _} generics
+myers-find_middle_snake generics = record {
+  loop-d = λ now.
+      (now.d ≤ now.d_max) × (length now.vf.old ≡ 2 * now.off) × (length now.vb.old ≡ 2 * now.off);
+  loop-d-measure = λ now. now.d_max - now.d;
+  loop-j = λ now.
+      (now.j ≤ now.d + 1) × (now.d < now.d_max) × (length now.vf.old ≡ 2 * now.off) × (length now.vb.old ≡ 2 * now.off);
+  loop-j-measure = λ now. now.d + 1 - now.j;
+  loop-j-2 = λ now.
+      (now.j ≤ now.d + 1) × (now.d < now.d_max) × (length now.vf.old ≡ 2 * now.off) × (length now.vb.old ≡ 2 * now.off);
+  loop-j-2-measure = λ now. now.d + 1 - now.j;
+}
+
+abbrev pub myers-front_anchor {𝓁} : (generics : _) → myers-front_anchor-given {𝓁, _} generics
+myers-front_anchor generics = record {
+  loop-old_skip = λ now. (now.best_old ≤ now.max_old_skip) × (now.best_new ≤ now.max_new_skip);
+  loop-new_skip = λ now. (now.best_old ≤ now.max_old_skip) × (now.best_new ≤ now.max_new_skip) × (now.old_skip ≤ now.max_old_skip);
+}
+
+abbrev pub myers-conquer {𝓁} : (generics : _) → myers-conquer-given {𝓁, _} generics
+myers-conquer generics = record {
+  loop-os3 = λ now.
+    (s : List DiffOp) × (now.out.old ≡ now.args.out.old ++ s)
+      × Run generics.T-PartialEq.eq now.old.now now.new.now now.args.os now.args.ns now.os3 now.ns3 s
+      × (now.args.os ≤ now.os3) × (now.args.ns ≤ now.ns3) × (now.os3 ≤ now.oe2) × (now.ns3 ≤ now.ne2)
+      × (now.oe2 ≤ now.args.oe) × (now.ne2 ≤ now.args.ne);
+  loop-os3-measure = λ now. now.oe2 - now.os3 + (now.ne2 - now.ns3);
+}
+
+abbrev pub myers-checked_run {𝓁} : (generics : _) → myers-checked_run-given {𝓁, _} generics
+myers-checked_run generics = record {
+  loop-op = λ now.
+    (now.o ≤ length now.old.now) × (now.n ≤ length now.new.now)
+      × (Run generics.T-PartialEq.eq now.old.now now.new.now now.o now.n now.args.oe now.args.ne now.op-iterator
+        → Run generics.T-PartialEq.eq now.old.now now.new.now now.args.os now.args.ns now.args.oe now.args.ne now.ops.now);
+}
+
+abbrev pub myers-small_side_into {𝓁} : (generics : _) → myers-small_side_into-given {𝓁, _} generics
+myers-small_side_into generics = record {
+  loop-op = λ now. now.out.old ++ now.op-iterator ≡ now.args.out.old ++ now.script;
+}
+
+abbrev pub myers-small_side_script {𝓁} : (generics : _) → myers-small_side_script-given {𝓁, _} generics
+myers-small_side_script generics = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.n ≡ now.args.oe - now.args.os) × (now.m ≡ now.args.ne - now.args.ns);
+  loop-i-measure = λ now. now.i;
+  loop-j = λ now. (now.i < now.n) × (now.j ≤ now.m) × (now.n ≡ now.args.oe - now.args.os) × (now.m ≡ now.args.ne - now.args.ns);
+  loop-j-measure = λ now. now.j;
+  loop-i-2 = λ now. (now.i ≤ now.n) × (now.j ≤ now.m) × (now.n ≡ now.args.oe - now.args.os) × (now.m ≡ now.args.ne - now.args.ns);
+  loop-i-2-measure = λ now. now.n - now.i + (now.m - now.j);
+  run = λ now. (now.i ≤ now.n) × (now.j ≤ now.m) × (now.n ≡ now.args.oe - now.args.os) × (now.m ≡ now.args.ne - now.args.ns) × (now.start_i ≤ now.i) × (now.start_j ≤ now.j);
+  run-measure = λ now. now.n - now.i;
+  gone = λ now. (now.i ≤ now.n) × (now.j < now.m) × (now.n ≡ now.args.oe - now.args.os) × (now.m ≡ now.args.ne - now.args.ns) × (now.start_i ≤ now.i);
+  gone-measure = λ now. now.n - now.i;
+  come = λ now. (now.i < now.n) × (now.j ≤ now.m) × (now.n ≡ now.args.oe - now.args.os) × (now.m ≡ now.args.ne - now.args.ns) × (now.start_j ≤ now.j);
+  come-measure = λ now. now.m - now.j;
+}
+
+abbrev pub myers-conquer-size {𝓁} : given.myers-conquer-size-type {𝓁}
+myers-conquer-size T T-PartialEq old os oe new ns ne vf vb off out = oe - os + (ne - ns)
+
+abbrev pub replace-joined {𝓁} : replace-joined-given {𝓁, _}
+replace-joined = record {
+  loop-op = λ now.
+      now.out ++ joined now.o now.n now.kind now.po now.pn now.has_del now.has_ins now.op-iterator
+        ≡ joined 0 0 0 0 0 false false now.ops.now
+      × (now.o + now.po + old_total now.op-iterator ≡ old_total now.ops.now)
+      × (now.n + now.pn + new_total now.op-iterator ≡ new_total now.ops.now);
+}
+
+-- ---- The moves of `compact`, which only a budget of steps bounds
+
+abbrev pub compact-shift_up {𝓁} : (generics : _) → compact-shift_up-given {𝓁, _} generics
+compact-shift_up generics = record {
+  up = λ now. now.budget.old ≤ now.args.budget.old;
+  up-measure = λ now. now.budget;
+}
+
+abbrev pub compact-shift_down {𝓁} : (generics : _) → compact-shift_down-given {𝓁, _} generics
+compact-shift_down generics = record {
+  down = λ now. now.budget.old ≤ now.args.budget.old;
+  down-measure = λ now. now.budget;
+}
+
+abbrev pub compact-shift_all {𝓁} : (generics : _) → compact-shift_all-given {𝓁, _} generics
+compact-shift_all generics = record {
+  deletes = λ now. ⊤;
+  deletes-measure = λ now. now.budget;
+  inserts = λ now. ⊤;
+  inserts-measure = λ now. now.budget;
+}
+
+abbrev pub compact-normalize {𝓁} : compact-normalize-given {𝓁, _}
+compact-normalize = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.ops - now.i;
+}
+
+abbrev pub compact-is_diff {𝓁} : (generics : _) → compact-is_diff-given {𝓁, _} generics
+compact-is_diff generics = record {
+  loop-op = λ now.
+      let same = generics.T-PartialEq.eq in
+      let old = now.old.now in
+      let new = now.new.now in
+      (now.o ≤ length old) × (now.n ≤ length new)
+      × (Run same old new now.o now.n (length old) (length new) now.op-iterator → Diff same old new now.ops.now);
+}
+
+abbrev pub tokens-width {𝓁} : tokens-width-given {𝓁, _}
+tokens-width = record {
+  loop-end = λ now. (now.args.at < now.end) × (now.end ≤ length now.bytes.now);
+  loop-end-measure = λ now. length now.bytes - now.end;
+}
+
+abbrev pub tokens-piece_end {𝓁} : tokens-piece_end-given {𝓁, _}
+tokens-piece_end = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.bytes - now.i;
+  loop-i-in-Words = λ now. now.i ≤ length now.bytes.now;
+  loop-i-in-Words-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub tokens-tokenize {𝓁} : tokens-tokenize-given {𝓁, _}
+tokens-tokenize = record {
+  loop-rest = λ now. (flat now.pieces ++ now.rest.now ≡ now.text.now) × (none_empty now.pieces ≡ true);
+  loop-rest-measure = λ now. length now.rest.now;
+}
+
+abbrev pub output-push_number {𝓁} : output-push_number-given {𝓁, _}
+output-push_number = record {
+  loop-count = λ now. (now.count ≤ 20) × (length now.digits ≡ 20);
+  loop-count-measure = λ now. 20 - now.count;
+  loop-count-2 = λ now. (now.count ≤ 20) × (length now.digits ≡ 20);
+  loop-count-2-measure = λ now. now.count;
+}
+
+abbrev pub output-quotient {𝓁} : output-quotient-given {𝓁, _}
+output-quotient = record {
+  loop-a = λ now. (now.a ≤ 2 ^ 101) × (now.q ≤ 2 ^ 100) × (now.k ≤ 120);
+  loop-a-measure = λ now. 120 - now.k;
+  loop-_bit = λ now. (now.a ≤ 2 ^ 111) × (now.mant ≤ 2 ^ 31) × (now.k ≤ 120);
+}

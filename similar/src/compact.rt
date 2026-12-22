@@ -1,0 +1,457 @@
+// Copyright 2026 The similar-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Moves deletions and insertions up and down to join them with others, as `similar`'s `Compact` hook does. The
+//! moves are not proved: the result is checked, by a check that is proved, and the operations as they were are kept
+//! if the check fails.
+
+use crate::myers::{common_prefix_len, common_suffix_len};
+use crate::DiffOp;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Tag {
+    Equal,
+    Delete,
+    Insert,
+    Replace,
+}
+
+fn tag(op: DiffOp) -> Tag {
+    match op {
+        DiffOp::Equal { .. } => Tag::Equal,
+        DiffOp::Delete { .. } => Tag::Delete,
+        DiffOp::Insert { .. } => Tag::Insert,
+        DiffOp::Replace { .. } => Tag::Replace,
+    }
+}
+
+/// Where the operation's old part starts and ends, and its new part.
+fn ranges(op: DiffOp) -> (usize, usize, usize, usize) {
+    match op {
+        DiffOp::Equal { old_index, new_index, len } => {
+            (old_index, old_index.saturating_add(len), new_index, new_index.saturating_add(len))
+        }
+        DiffOp::Delete { old_index, old_len, new_index } => {
+            (old_index, old_index.saturating_add(old_len), new_index, new_index)
+        }
+        DiffOp::Insert { old_index, new_index, new_len } => {
+            (old_index, old_index, new_index, new_index.saturating_add(new_len))
+        }
+        DiffOp::Replace { old_index, old_len, new_index, new_len } => {
+            (old_index, old_index.saturating_add(old_len), new_index, new_index.saturating_add(new_len))
+        }
+    }
+}
+
+fn is_empty(op: DiffOp) -> bool {
+    let (os, oe, ns, ne) = ranges(op);
+    os >= oe && ns >= ne
+}
+
+fn moved(value: usize, by: usize, down: bool) -> usize {
+    if down { value.saturating_sub(by) } else { value.saturating_add(by) }
+}
+
+/// The operation with its places and its lengths moved, as `similar`'s `DiffOp::adjust`.
+fn adjust(op: DiffOp, offset: usize, offset_down: bool, len: usize, len_down: bool) -> DiffOp {
+    match op {
+        DiffOp::Equal { old_index, new_index, len: l } => DiffOp::Equal {
+            old_index: moved(old_index, offset, offset_down),
+            new_index: moved(new_index, offset, offset_down),
+            len: moved(l, len, len_down),
+        },
+        DiffOp::Delete { old_index, old_len, new_index } => DiffOp::Delete {
+            old_index: moved(old_index, offset, offset_down),
+            old_len: moved(old_len, len, len_down),
+            new_index: moved(new_index, offset, offset_down),
+        },
+        DiffOp::Insert { old_index, new_index, new_len } => DiffOp::Insert {
+            old_index: moved(old_index, offset, offset_down),
+            new_index: moved(new_index, offset, offset_down),
+            new_len: moved(new_len, len, len_down),
+        },
+        DiffOp::Replace { old_index, old_len, new_index, new_len } => DiffOp::Replace {
+            old_index: moved(old_index, offset, offset_down),
+            old_len: moved(old_len, len, len_down),
+            new_index: moved(new_index, offset, offset_down),
+            new_len: moved(new_len, len, len_down),
+        },
+    }
+}
+
+fn shift_left(op: DiffOp, by: usize) -> DiffOp {
+    adjust(op, by, true, 0, false)
+}
+
+fn shift_right(op: DiffOp, by: usize) -> DiffOp {
+    adjust(op, by, false, 0, false)
+}
+
+fn grow_left(op: DiffOp, by: usize) -> DiffOp {
+    adjust(op, by, true, by, false)
+}
+
+fn grow_right(op: DiffOp, by: usize) -> DiffOp {
+    adjust(op, 0, false, by, false)
+}
+
+fn shrink_left(op: DiffOp, by: usize) -> DiffOp {
+    adjust(op, 0, false, by, true)
+}
+
+fn shrink_right(op: DiffOp, by: usize) -> DiffOp {
+    adjust(op, by, false, by, true)
+}
+
+fn get(ops: &Vec<DiffOp>, i: usize) -> Option<DiffOp>
+    ensures { (op : types.DiffOp) → result ≡ Some op → i < length ops.now }
+{
+    if i < ops.len() { Some(ops[i]) } else { None }
+}
+
+fn set(ops: &mut Vec<DiffOp>, i: usize, op: DiffOp) {
+    if i < ops.len() {
+        ops[i] = op;
+    }
+}
+
+fn remove(ops: &mut Vec<DiffOp>, i: usize) {
+    if i < ops.len() {
+        ops.remove(i);
+    }
+}
+
+fn insert(ops: &mut Vec<DiffOp>, i: usize, op: DiffOp) {
+    if i <= ops.len() {
+        ops.insert(i, op);
+    }
+}
+
+fn is_tag(ops: &Vec<DiffOp>, i: usize, t: Tag) -> bool
+    ensures { result ≡ true → i < length ops.now }
+{
+    match get(ops, i) {
+        Some(op) => tag(op) == t,
+        None => false,
+    }
+}
+
+fn prefix_len<T: PartialEq>(old: &[T], os: usize, oe: usize, new: &[T], ns: usize, ne: usize) -> usize {
+    if os <= oe && oe <= old.len() && ns <= ne && ne <= new.len() {
+        common_prefix_len(old, os, oe, new, ns, ne)
+    } else {
+        0
+    }
+}
+
+fn suffix_len<T: PartialEq>(old: &[T], os: usize, oe: usize, new: &[T], ns: usize, ne: usize) -> usize {
+    if os <= oe && oe <= old.len() && ns <= ne && ne <= new.len() {
+        common_suffix_len(old, os, oe, new, ns, ne)
+    } else {
+        0
+    }
+}
+
+/// Swaps a deletion and an insertion that are neighbours, and mends their places.
+fn swap_adjacent_insert_delete(ops: &mut Vec<DiffOp>, left: usize) {
+    let right = left.saturating_add(1);
+    let (Some(l), Some(r)) = (get(ops, left), get(ops, right)) else { return };
+    let (old_start, _, new_start, _) = ranges(l);
+    let (_, old_end, _, new_end) = ranges(r);
+    set(ops, left, r);
+    set(ops, right, l);
+    if let Some(op) = get(ops, left) {
+        match op {
+            DiffOp::Insert { old_index: _, new_index, new_len } => {
+                set(ops, left, DiffOp::Insert { old_index: old_start, new_index, new_len })
+            }
+            DiffOp::Delete { old_index, old_len, new_index: _ } => {
+                set(ops, left, DiffOp::Delete { old_index, old_len, new_index: new_start })
+            }
+            _ => {}
+        }
+    }
+    if let Some(op) = get(ops, right) {
+        match op {
+            DiffOp::Insert { old_index: _, new_index, new_len } => {
+                set(ops, right, DiffOp::Insert { old_index: old_end, new_index, new_len })
+            }
+            DiffOp::Delete { old_index, old_len, new_index: _ } => {
+                set(ops, right, DiffOp::Delete { old_index, old_len, new_index: new_end })
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Moves the deletion or insertion at `pointer` up as far as it goes. `budget` bounds the steps.
+fn shift_up<T: PartialEq>(ops: &mut Vec<DiffOp>, old: &[T], new: &[T], pointer: usize, budget: &mut usize) -> usize
+    ensures { budget.new ≤ budget.old }
+{
+    let mut pointer = pointer;
+    'up: while *budget > 0 {
+        *budget -= 1;
+        if pointer == 0 {
+            break;
+        }
+        let (Some(prev_op), Some(this_op)) = (get(ops, pointer - 1), get(ops, pointer)) else { break };
+        let (this_os, this_oe, this_ns, this_ne) = ranges(this_op);
+        let (prev_os, prev_oe, prev_ns, prev_ne) = ranges(prev_op);
+        match (tag(this_op), tag(prev_op)) {
+            (Tag::Insert, Tag::Equal) => {
+                let suffix = suffix_len(old, prev_os, prev_oe, new, this_ns, this_ne);
+                if suffix > 0 {
+                    if is_tag(ops, pointer + 1, Tag::Equal) {
+                        if let Some(next) = get(ops, pointer + 1) {
+                            set(ops, pointer + 1, grow_left(next, suffix));
+                        }
+                    } else {
+                        insert(ops, pointer + 1, DiffOp::Equal {
+                            old_index: prev_oe.saturating_sub(suffix),
+                            new_index: this_ne.saturating_sub(suffix),
+                            len: suffix,
+                        });
+                    }
+                    set(ops, pointer, shift_left(this_op, suffix));
+                    set(ops, pointer - 1, shrink_left(prev_op, suffix));
+                    if let Some(p) = get(ops, pointer - 1) {
+                        if is_empty(p) {
+                            remove(ops, pointer - 1);
+                            pointer -= 1;
+                        }
+                    }
+                } else if is_empty(prev_op) {
+                    remove(ops, pointer - 1);
+                    pointer -= 1;
+                } else {
+                    break;
+                }
+            }
+            (Tag::Delete, Tag::Equal) => {
+                if pointer < 2 || !is_tag(ops, pointer - 2, Tag::Delete) {
+                    break;
+                }
+                let suffix = suffix_len(old, this_os, this_oe, new, prev_ns, prev_ne);
+                if suffix != 0 {
+                    if is_tag(ops, pointer + 1, Tag::Equal) {
+                        if let Some(next) = get(ops, pointer + 1) {
+                            set(ops, pointer + 1, grow_left(next, suffix));
+                        }
+                    } else {
+                        insert(ops, pointer + 1, DiffOp::Equal {
+                            old_index: this_oe.saturating_sub(suffix),
+                            new_index: prev_ne.saturating_sub(suffix),
+                            len: suffix,
+                        });
+                    }
+                    set(ops, pointer, shift_left(this_op, suffix));
+                    set(ops, pointer - 1, shrink_left(prev_op, suffix));
+                    if let Some(p) = get(ops, pointer - 1) {
+                        if is_empty(p) {
+                            remove(ops, pointer - 1);
+                            pointer -= 1;
+                        }
+                    }
+                } else if is_empty(prev_op) {
+                    remove(ops, pointer - 1);
+                    pointer -= 1;
+                } else {
+                    break;
+                }
+            }
+            (Tag::Insert, Tag::Delete) | (Tag::Delete, Tag::Insert) => {
+                swap_adjacent_insert_delete(ops, pointer - 1);
+                pointer -= 1;
+            }
+            (Tag::Insert, Tag::Insert) => {
+                set(ops, pointer - 1, grow_right(prev_op, this_ne.saturating_sub(this_ns)));
+                remove(ops, pointer);
+                pointer -= 1;
+            }
+            (Tag::Delete, Tag::Delete) => {
+                set(ops, pointer - 1, grow_right(prev_op, this_oe.saturating_sub(this_os)));
+                remove(ops, pointer);
+                pointer -= 1;
+            }
+            _ => break,
+        }
+    }
+    pointer
+}
+
+/// Moves the deletion or insertion at `pointer` down as far as it goes.
+fn shift_down<T: PartialEq>(ops: &mut Vec<DiffOp>, old: &[T], new: &[T], pointer: usize, budget: &mut usize) -> usize
+    ensures { budget.new ≤ budget.old }
+{
+    let mut pointer = pointer;
+    'down: while *budget > 0 {
+        *budget -= 1;
+        let (Some(this_op), Some(next_op)) = (get(ops, pointer), get(ops, pointer.saturating_add(1))) else { break };
+        let (this_os, this_oe, this_ns, this_ne) = ranges(this_op);
+        let (next_os, next_oe, next_ns, next_ne) = ranges(next_op);
+        match (tag(this_op), tag(next_op)) {
+            (Tag::Insert, Tag::Equal) => {
+                let prefix = prefix_len(old, next_os, next_oe, new, this_ns, this_ne);
+                if prefix > 0 {
+                    if pointer > 0 && is_tag(ops, pointer - 1, Tag::Equal) {
+                        if let Some(prev) = get(ops, pointer - 1) {
+                            set(ops, pointer - 1, grow_right(prev, prefix));
+                        }
+                    } else {
+                        insert(ops, pointer, DiffOp::Equal { old_index: next_os, new_index: this_ns, len: prefix });
+                        pointer += 1;
+                    }
+                    set(ops, pointer, shift_right(this_op, prefix));
+                    set(ops, pointer + 1, shrink_right(next_op, prefix));
+                    if let Some(n) = get(ops, pointer + 1) {
+                        if is_empty(n) {
+                            remove(ops, pointer + 1);
+                        }
+                    }
+                } else if is_empty(next_op) {
+                    remove(ops, pointer + 1);
+                } else {
+                    break;
+                }
+            }
+            (Tag::Delete, Tag::Equal) => {
+                if !is_tag(ops, pointer.saturating_add(2), Tag::Delete) {
+                    break;
+                }
+                let prefix = prefix_len(old, this_os, this_oe, new, next_ns, next_ne);
+                if prefix > 0 {
+                    if pointer > 0 && is_tag(ops, pointer - 1, Tag::Equal) {
+                        if let Some(prev) = get(ops, pointer - 1) {
+                            set(ops, pointer - 1, grow_right(prev, prefix));
+                        }
+                    } else {
+                        insert(ops, pointer, DiffOp::Equal { old_index: this_os, new_index: this_ns, len: prefix });
+                        pointer += 1;
+                    }
+                    set(ops, pointer, shift_right(this_op, prefix));
+                    set(ops, pointer + 1, shrink_right(next_op, prefix));
+                    if let Some(n) = get(ops, pointer + 1) {
+                        if is_empty(n) {
+                            remove(ops, pointer + 1);
+                        }
+                    }
+                } else if is_empty(next_op) {
+                    remove(ops, pointer + 1);
+                } else {
+                    break;
+                }
+            }
+            (Tag::Insert, Tag::Delete) | (Tag::Delete, Tag::Insert) => {
+                swap_adjacent_insert_delete(ops, pointer);
+                pointer += 1;
+            }
+            (Tag::Insert, Tag::Insert) => {
+                set(ops, pointer, grow_right(this_op, next_ne.saturating_sub(next_ns)));
+                remove(ops, pointer + 1);
+            }
+            (Tag::Delete, Tag::Delete) => {
+                set(ops, pointer, grow_right(this_op, next_oe.saturating_sub(next_os)));
+                remove(ops, pointer + 1);
+            }
+            _ => break,
+        }
+    }
+    pointer
+}
+
+/// Moves each deletion, and then each insertion, up and down.
+fn shift_all<T: PartialEq>(ops: &mut Vec<DiffOp>, old: &[T], new: &[T], budget: &mut usize) {
+    let mut pointer = 0;
+    'deletes: while *budget > 0 && pointer < ops.len() {
+        *budget -= 1;
+        if is_tag(ops, pointer, Tag::Delete) {
+            pointer = shift_up(ops, old, new, pointer, budget);
+            pointer = shift_down(ops, old, new, pointer, budget);
+        }
+        pointer = pointer.saturating_add(1);
+    }
+    let mut pointer = 0;
+    'inserts: while *budget > 0 && pointer < ops.len() {
+        *budget -= 1;
+        if is_tag(ops, pointer, Tag::Insert) {
+            pointer = shift_up(ops, old, new, pointer, budget);
+            pointer = shift_down(ops, old, new, pointer, budget);
+        }
+        pointer = pointer.saturating_add(1);
+    }
+}
+
+/// Gives each deletion the new place where it stands, and each insertion the old one.
+fn normalize(ops: &mut Vec<DiffOp>) {
+    let mut old_cursor = 0;
+    let mut new_cursor = 0;
+    if let Some(op) = get(ops, 0) {
+        let (os, _, ns, _) = ranges(op);
+        old_cursor = os;
+        new_cursor = ns;
+    }
+    let mut i = 0;
+    while i < ops.len() {
+        match ops[i] {
+            DiffOp::Equal { old_index, new_index, len } => {
+                old_cursor = old_index.saturating_add(len);
+                new_cursor = new_index.saturating_add(len);
+            }
+            DiffOp::Delete { old_index, old_len, new_index: _ } => {
+                ops[i] = DiffOp::Delete { old_index, old_len, new_index: new_cursor };
+                old_cursor = old_index.saturating_add(old_len);
+            }
+            DiffOp::Insert { old_index: _, new_index, new_len } => {
+                ops[i] = DiffOp::Insert { old_index: old_cursor, new_index, new_len };
+                new_cursor = new_index.saturating_add(new_len);
+            }
+            DiffOp::Replace { old_index, old_len, new_index, new_len } => {
+                old_cursor = old_index.saturating_add(old_len);
+                new_cursor = new_index.saturating_add(new_len);
+            }
+        }
+        i += 1;
+    }
+}
+
+/// Whether `ops` is a diff of the two lists.
+pub(crate) fn is_diff<T: PartialEq>(old: &[T], new: &[T], ops: &[DiffOp]) -> bool
+    ensures { result ≡ true → specs.Diff T-PartialEq.eq old.now new.now ops.now }
+{
+    let mut o = 0;
+    let mut n = 0;
+    for op in ops {
+        let (index, old_len, new_index, new_len, equal) = match *op {
+            DiffOp::Equal { old_index, new_index, len } => (old_index, len, new_index, len, true),
+            DiffOp::Delete { old_index, old_len, new_index } => (old_index, old_len, new_index, 0, false),
+            DiffOp::Insert { old_index, new_index, new_len } => (old_index, 0, new_index, new_len, false),
+            DiffOp::Replace { old_index, old_len, new_index, new_len } => (old_index, old_len, new_index, new_len, false),
+        };
+        if index != o || new_index != n || old_len > old.len() - o || new_len > new.len() - n {
+            return false;
+        }
+        if equal && common_prefix_len(old, o, o + old_len, new, n, n + new_len) != old_len {
+            return false;
+        }
+        o += old_len;
+        n += new_len;
+    }
+    o == old.len() && n == new.len()
+}
+
+/// The diff with its deletions and insertions moved, as `similar` does it.
+pub(crate) fn compacted<T: PartialEq>(old: &[T], new: &[T], ops: Vec<DiffOp>) -> Vec<DiffOp>
+    requires { specs.Diff T-PartialEq.eq old.now new.now ops }
+    ensures { specs.Diff T-PartialEq.eq old.now new.now result }
+{
+    let mut moved = ops.clone();
+    let size = ops.len().saturating_add(1);
+    let mut budget = size.saturating_mul(size).saturating_mul(8).saturating_add(old.len()).saturating_add(new.len());
+    shift_all(&mut moved, old, new, &mut budget);
+    normalize(&mut moved);
+    if is_diff(old, new, &moved) {
+        moved
+    } else {
+        ops
+    }
+}

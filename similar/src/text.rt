@@ -1,0 +1,28 @@
+// Copyright 2026 The similar-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Diffs of texts, by lines, words or characters.
+
+use crate::tokens::{tokenize, Unit};
+use crate::{capture_diff_slices, Algorithm, DiffOp};
+
+/// Two texts cut into pieces, and the operations that turn the old pieces into the new ones.
+#[derive(Drop)]
+pub struct TextDiff<'a> {
+    pub old: Vec<&'a str>,
+    pub new: Vec<&'a str>,
+    pub ops: Vec<DiffOp>,
+}
+
+/// Diffs two texts, cut into `unit`s.
+pub fn diff_text<'a>(unit: Unit, old: &'a str, new: &'a str) -> TextDiff<'a>
+    ensures old { specs.flat result.old ≡ old.now }
+    ensures new { specs.flat result.new ≡ new.now }
+    ensures old_back { specs.flat (specs.from_old result.old result.ops) ≡ old.now }
+    ensures new_back { specs.flat (specs.from_new result.new result.ops) ≡ new.now }
+{
+    let old_pieces = tokenize(old, unit);
+    let new_pieces = tokenize(new, unit);
+    let ops = capture_diff_slices(Algorithm::RawMyers, &old_pieces, &new_pieces);
+    TextDiff { old: old_pieces, new: new_pieces, ops }
+}

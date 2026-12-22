@@ -1,0 +1,104 @@
+-- Copyright 2026 The similar-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a list of diff operations means: read in order, they cover the old list and the new list from the start to the
+-- end, each from where the one before ended, and the elements of an `Equal` are the same on both sides.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, ltb
+from Rattle.similar.types use Delete, DiffOp, Equal, Insert, Replace
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- The operations, by their fields in order
+abbrev pub equal : ℕ → ℕ → ℕ → DiffOp
+equal old_index new_index len = Equal old_index new_index len
+
+-- How many old and new elements an operation covers
+abbrev pub old_count : DiffOp → ℕ
+old_count (Equal _ _ len) = len
+old_count (Delete _ old_len _) = old_len
+old_count (Insert _ _ _) = 0
+old_count (Replace _ old_len _ _) = old_len
+
+abbrev pub new_count : DiffOp → ℕ
+new_count (Equal _ _ len) = len
+new_count (Delete _ _ _) = 0
+new_count (Insert _ _ new_len) = new_len
+new_count (Replace _ _ _ new_len) = new_len
+
+-- How many old and new elements a list of operations covers
+abbrev pub old_total : List DiffOp → ℕ
+old_total [] = 0
+old_total (op ∷ rest) = old_count op + old_total rest
+
+abbrev pub new_total : List DiffOp → ℕ
+new_total [] = 0
+new_total (op ∷ rest) = new_count op + new_total rest
+
+mod _ {A : Type 0} (same : A → A → Bool) (old new : List A) where
+  -- The `len` old elements from `o` are the same as the `len` new ones from `n`, place by place.
+  abbrev pub AgreeAt : ℕ → ℕ → ℕ → Type 0
+  AgreeAt o n len =
+      (i : ℕ) (x y : A) → i < len → get_elem? old (o + i) ≡ Some x → get_elem? new (n + i) ≡ Some y → same x y ≡ true
+
+  -- One operation, which starts at old place `o` and new place `n`
+  abbrev pub Step : ℕ → ℕ → DiffOp → Type 0
+  Step o n (Equal old_index new_index len) =
+      (old_index ≡ o) × (new_index ≡ n) × (o + len ≤ length old) × (n + len ≤ length new) × AgreeAt o n len
+  Step o n (Delete old_index old_len new_index) = (old_index ≡ o) × (new_index ≡ n) × (o + old_len ≤ length old)
+  Step o n (Insert old_index new_index new_len) = (old_index ≡ o) × (new_index ≡ n) × (n + new_len ≤ length new)
+  Step o n (Replace old_index old_len new_index new_len) =
+      (old_index ≡ o) × (new_index ≡ n) × (o + old_len ≤ length old) × (n + new_len ≤ length new)
+
+  -- Operations that lead from old place `o` and new place `n` to `o'` and `n'`
+  abbrev pub Run : ℕ → ℕ → ℕ → ℕ → List DiffOp → Type 0
+  Run o n o' n' [] = (o ≡ o') × (n ≡ n')
+  Run o n o' n' (op ∷ rest) = Step o n op × Run (o + old_count op) (n + new_count op) o' n' rest
+
+  -- What the joining of operations has waiting at old place `o` and new place `n` (see `flushed`)
+  abbrev pub Pending : ℕ → ℕ → ℕ → ℕ → ℕ → Bool → Bool → Type 0
+  Pending o n kind po pn has_del has_ins =
+      ((kind ≡ 0) → (po ≡ 0) × (pn ≡ 0))
+      × ((kind ≡ 1) → AgreeAt o n po × (po ≡ pn))
+      × (o + po ≤ length old)
+      × (n + pn ≤ length new)
+      × ((kind ≡ 2) → ((has_del ≡ false) → po ≡ 0) × ((has_ins ≡ false) → pn ≡ 0))
+      × (kind ≤ 2)
+
+  -- A diff of the two lists: operations from the start of both to the end of both
+  abbrev pub Diff : List DiffOp → Type 0
+  Diff ops = Run 0 0 (length old) (length new) ops
+
+-- `Delete` for the old part and then `Insert` for the new part, each only if it is not empty
+abbrev pub change : ℕ → ℕ → ℕ → ℕ → List DiffOp
+change os oe ns ne = cond (ltb os oe) [ Delete os (oe - os) ns ] [] ++ cond (ltb ns ne) [ Insert oe ns (ne - ns) ] []
+
+-- What the joining of operations has waiting at old place `o` and new place `n`, as one operation: `kind` 1 is an
+-- equal part of `po` elements, `kind` 2 a change of `po` old elements and `pn` new ones, whose deletions and
+-- insertions `has_del` and `has_ins` say there were.
+abbrev pub flushed : ℕ → ℕ → ℕ → ℕ → ℕ → Bool → Bool → List DiffOp
+flushed o n kind po pn has_del has_ins =
+    cond (eqb kind 1) [ Equal o n po ]
+      (cond (eqb kind 2)
+        (cond has_del (cond has_ins [ Replace o po n pn ] [ Delete o po n ]) (cond has_ins [ Insert o n pn ] []))
+        [])
+
+-- What the joining makes of `ops`, with `flushed`'s state waiting
+abbrev pub joined : ℕ → ℕ → ℕ → ℕ → ℕ → Bool → Bool → List DiffOp → List DiffOp
+joined o n kind po pn has_del has_ins [] = flushed o n kind po pn has_del has_ins
+joined o n kind po pn has_del has_ins (Equal _ _ len ∷ rest) =
+    cond (eqb kind 1) (joined o n 1 (po + len) (pn + len) has_del has_ins rest)
+      (flushed o n kind po pn has_del has_ins ++ joined (o + po) (n + pn) 1 len len false false rest)
+joined o n kind po pn has_del has_ins (Delete _ old_len _ ∷ rest) =
+    cond (eqb kind 1) (flushed o n kind po pn has_del has_ins ++ joined (o + po) (n + pn) 2 old_len 0 true has_ins rest)
+      (joined o n 2 (po + old_len) pn true has_ins rest)
+joined o n kind po pn has_del has_ins (Insert _ _ new_len ∷ rest) =
+    cond (eqb kind 1) (flushed o n kind po pn has_del has_ins ++ joined (o + po) (n + pn) 2 0 new_len has_del true rest)
+      (joined o n 2 po (pn + new_len) has_del true rest)
+joined o n kind po pn has_del has_ins (Replace _ old_len _ new_len ∷ rest) =
+    flushed o n kind po pn has_del has_ins
+      ++ (Replace (o + po) old_len (n + pn) new_len ∷ joined (o + po + old_len) (n + pn + new_len) 0 0 0 false false rest)

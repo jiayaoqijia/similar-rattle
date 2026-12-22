@@ -1,0 +1,56 @@
+-- Copyright 2026 The similar-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the operations of a diff take from the old list, in order, is the old list; and from the new list, the new list.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.similar.specs use Diff, Run, Step, from_new, from_old, new_count, new_start, old_count, old_start
+from Rattle.similar.types use Delete, DiffOp, Equal, Insert, Replace
+from native.List use drop, drop-drop, length, take, take-add, take-length
+from std.Bool use Bool
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} (same : A → A → Bool) (old new : List A) where
+  pub step_old : (op : DiffOp) (o n : ℕ) → Step same old new o n op → old_start op ≡ o
+  step_old (Equal _ _ _) o n s = s.0
+  step_old (Delete _ _ _) o n s = s.0
+  step_old (Insert _ _ _) o n s = s.0
+  step_old (Replace _ _ _ _) o n s = s.0
+
+  pub step_new : (op : DiffOp) (o n : ℕ) → Step same old new o n op → new_start op ≡ n
+  step_new (Equal _ _ _) o n s = s.1
+  step_new (Delete _ _ _) o n s = s.1
+  step_new (Insert _ _ _) o n s = s.1
+  step_new (Replace _ _ _ _) o n s = s.1
+
+  pub run_old : (o n o' n' : ℕ) (s : List DiffOp) → Run same old new o n o' n' s
+      → (o ≤ o') × (from_old old s ≡ take (o' - o) (drop o old))
+  run_old o n o' n' [] r = let z : o' - o ≡ 0 = omega (r.0) in (omega (r.0), rw z refl)
+  run_old o n o' n' (op ∷ rest) r =
+    let ih = run_old (o + old_count op) (n + new_count op) o' n' rest r.1 in
+    let k : o' - o ≡ old_count op + (o' - (o + old_count op)) = omega (ih.0) in
+    ( omega (ih.0)
+    , rw (step_old op o n r.0, ih.1, k, take-add (old_count op) (o' - (o + old_count op)) (drop o old),
+        drop-drop (old_count op) o old) refl )
+
+  pub run_new : (o n o' n' : ℕ) (s : List DiffOp) → Run same old new o n o' n' s
+      → (n ≤ n') × (from_new new s ≡ take (n' - n) (drop n new))
+  run_new o n o' n' [] r = let z : n' - n ≡ 0 = omega (r.1) in (omega (r.1), rw z refl)
+  run_new o n o' n' (op ∷ rest) r =
+    let ih = run_new (o + old_count op) (n + new_count op) o' n' rest r.1 in
+    let k : n' - n ≡ new_count op + (n' - (n + new_count op)) = omega (ih.0) in
+    ( omega (ih.0)
+    , rw (step_new op o n r.0, ih.1, k, take-add (new_count op) (n' - (n + new_count op)) (drop n new),
+        drop-drop (new_count op) n new) refl )
+
+  -- The theorem: a diff's operations rebuild both lists.
+  pub rebuilds_old : (ops : List DiffOp) → Diff same old new ops → from_old old ops ≡ old
+  rebuilds_old ops d =
+    let z : length old - 0 ≡ length old = omega in
+    (run_old 0 0 (length old) (length new) ops d).1 ∙ rw z (take-length old)
+
+  pub rebuilds_new : (ops : List DiffOp) → Diff same old new ops → from_new new ops ≡ new
+  rebuilds_new ops d =
+    let z : length new - 0 ≡ length new = omega in
+    (run_new 0 0 (length old) (length new) ops d).1 ∙ rw z (take-length new)

@@ -1,0 +1,263 @@
+-- Copyright 2026 The similar-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Runs
+pub mod Pieces
+pub mod Rebuild
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from RattleGenerated.Prelude use []
+from Rattle.similar.crate.needs use
+    myers-common_suffix_len-loop-matched-preserved-goal, myers-conquer-prove-4-goal, myers-conquer-prove-2-goal, myers-conquer-prove-goal,
+    myers-conquer-returns-clause-script-goal, myers-diff-prove-2-goal, myers-diff-returns-goal, myers-push_change-returns-goal,
+    replace-replaced-joined-result-requires-goal, replace-replaced-returns-goal, tokens-tokenize-prove-goal, tokens-tokenize-loop-rest-preserved-goal, myers-conquer-loop-os3-preserved-goal,
+    text-diff_text-returns-clause-old_back-goal, text-diff_text-returns-clause-new_back-goal
+from Rattle.similar.crate.proofs.Runs use anchor_step, agree_back, change_run, joined_run, moved_run, pushed_equal, run_totals, then_run
+from Rattle.similar.crate.proofs.Rebuild use rebuilds_new, rebuilds_old
+from Rattle.similar.specs use flat, from_new, from_old
+from Rattle.similar.crate.proofs.Pieces use flat_snoc, none_snoc
+from Rattle.similar.specs use change
+from native.List use get_elem?, length, lengths, take-append-drop
+from std.List use append-nil, append_assoc
+from std.Logic use inl, inr
+from std.Bool use false
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc, flat_snoc, none_snoc)
+
+-- ---- Myers
+
+pub myers-common_suffix_len-loop-matched-preserved {𝓁} : myers-common_suffix_len-loop-matched-preserved-goal {𝓁}
+myers-common_suffix_len-loop-matched-preserved generics known =
+  let inv = known.loop-matched.invariant in
+  let m = known.loop-matched.matched in
+  let oe = known.args.oe in
+  let ne = known.args.ne in
+  let eo : (oe - m) - 1 ≡ (oe - 1) - m = omega in
+  let en : (ne - m) - 1 ≡ (ne - 1) - m = omega in
+  ( omega
+  , inv.1
+  , inv.2
+  , agree_back generics.T-PartialEq.eq known.args.old.now known.args.new.now (oe - m) (ne - m) m
+      (oe - known.matched.result) (ne - known.matched.result) known.matched.result
+      known.element-old.value known.element-new.value inv.3 omega omega
+      (ap (get_elem? known.args.old.now) eo ∙ known.element-old.is)
+      (ap (get_elem? known.args.new.now) en ∙ known.element-new.is)
+      (sym known.eq.ensures.value ∙ known.if-eq.is) omega omega omega )
+
+pub myers-push_change-returns {𝓁} : myers-push_change-returns-goal {𝓁}
+myers-push_change-returns known =
+  elim known.if-os-oe.branch [
+    | inl way ↦
+        elim known.if-ns-ne.branch [
+          | inl way2 ↦ grind (append_assoc, way.out-is, way.push.ensures.value, way2.push-then-ns-ne.ensures.value)
+          | inr way2 ↦ grind (append-nil, way.out-is, way.push.ensures.value, way2.end-out)
+        ]
+    | inr way ↦
+        elim known.if-ns-ne.branch [
+          | inl way2 ↦ grind (way.out-is, way2.push-then-ns-ne.ensures.value)
+          | inr way2 ↦ grind (append-nil, way.out-is, way2.end-out)
+        ]
+  ]
+
+pub myers-conquer-prove {𝓁} : myers-conquer-prove-goal {𝓁}
+myers-conquer-prove generics known =
+  pushed_equal generics.T-PartialEq.eq known.args.old.now known.args.new.now
+    known.args.os known.args.ns known.common_prefix_len-prefix.result known.os2.result known.ns2.result
+    known.args.out.old known.borrow-push_equal.new
+    known.push_equal.ensures.value
+    (omega (known.common_prefix_len-prefix.ensures.bounds.0, known.requires.unnamed-1.1))
+    (omega (known.common_prefix_len-prefix.ensures.bounds.1, known.requires.unnamed-1.3))
+    known.common_prefix_len-prefix.ensures.agree known.os2.is known.ns2.is
+
+pub myers-conquer-prove-4 {𝓁} : myers-conquer-prove-4-goal {𝓁}
+myers-conquer-prove-4 generics known =
+  let same = generics.T-PartialEq.eq in
+  let old = known.args.old.now in
+  let new = known.args.new.now in
+  elim known.if-is_inside.branch [
+    | inl way ↦
+        moved_run same old new _ _ _ _ _ _ _ way.out-is
+          (then_run same old new _ _ _ _ _ _ _ _ _
+            (then_run same old new _ _ _ _ _ _ _ _ _ known.prove-3 way.conquer.ensures.script)
+            way.conquer-then-is_inside.ensures.script)
+    | inr way ↦
+        moved_run same old new _ _ _ _ _ _ _ way.out-is
+          (then_run same old new _ _ _ _ _ _ _ _ _ known.prove-3
+            ( change known.if-small_side_into.os3 known.oe2.result known.if-small_side_into.ns3 known.ne2.result
+            , way.push_change-else-is_inside.ensures.value
+            , change_run same old new known.if-small_side_into.os3 known.oe2.result known.if-small_side_into.ns3 known.ne2.result
+                known.prove-2.0
+                (omega (known.requires.unnamed-1.1, known.oe2.is))
+                known.prove-2.1
+                (omega (known.requires.unnamed-1.3, known.ne2.is)) ))
+  ]
+
+pub myers-conquer-returns-clause-script {𝓁} : myers-conquer-returns-clause-script-goal {𝓁}
+myers-conquer-returns-clause-script generics known =
+  let same = generics.T-PartialEq.eq in
+  let old = known.args.old.now in
+  let new = known.args.new.now in
+  let suffix = known.common_suffix_len-suffix.result in
+  then_run same old new _ _ _ _ _ _ _ _ _ known.prove-4
+    (pushed_equal same old new known.oe2.result known.ne2.result suffix known.args.oe known.args.ne _ _
+      known.push_equal-2.ensures.value
+      (omega (known.common_suffix_len-suffix.ensures.bounds.0, known.oe2.is, known.requires.unnamed-1.1))
+      (omega (known.common_suffix_len-suffix.ensures.bounds.1, known.ne2.is, known.requires.unnamed-1.3))
+      (rw (known.oe2.is, known.ne2.is) known.common_suffix_len-suffix.ensures.agree)
+      (omega (known.common_suffix_len-suffix.ensures.bounds.0, known.oe2.is))
+      (omega (known.common_suffix_len-suffix.ensures.bounds.1, known.ne2.is)))
+
+pub myers-diff-prove-2 {𝓁} : myers-diff-prove-2-goal {𝓁}
+myers-diff-prove-2 generics known =
+  let same = generics.T-PartialEq.eq in
+  let old = known.args.old.now in
+  let new = known.args.new.now in
+  elim known.after-if-prefix-oe.branch [
+    | inl way ↦
+        let p = known.common_prefix_len-prefix.result in
+        moved_run same old new 0 0 known.oe.result known.ne.result [] way.borrow-conquer-then-m-2.new
+          known.after-if-prefix-oe.out way.out-is
+          (then_run same old new 0 0 p p known.oe.result known.ne.result
+            [] known.borrow-push_equal.new way.borrow-conquer-then-m-2.new known.prove way.conquer.ensures.script)
+    | inr way ↦
+        let p = known.common_prefix_len-prefix.result in
+        moved_run same old new 0 0 known.oe.result known.ne.result [] way.borrow-push_change.new
+          known.after-if-prefix-oe.out way.out-is
+          (then_run same old new 0 0 p p known.oe.result known.ne.result
+            [] known.borrow-push_equal.new way.borrow-push_change.new known.prove
+            ( change known.common_prefix_len-prefix.result known.oe.result known.common_prefix_len-prefix.result known.ne.result
+            , way.push_change.ensures.value
+            , change_run same old new known.common_prefix_len-prefix.result known.oe.result
+                known.common_prefix_len-prefix.result known.ne.result
+                (omega (known.common_suffix_len-suffix.ensures.bounds.0, known.oe.is))
+                (omega (known.len-n.ensures.value, known.oe.is))
+                (omega (known.common_suffix_len-suffix.ensures.bounds.1, known.ne.is))
+                (omega (known.len-m.ensures.value, known.ne.is)) ))
+  ]
+
+pub myers-diff-returns {𝓁} : myers-diff-returns-goal {𝓁}
+myers-diff-returns generics known =
+  let same = generics.T-PartialEq.eq in
+  let old = known.args.old.now in
+  let new = known.args.new.now in
+  let suffix = known.common_suffix_len-suffix.result in
+  let whole = then_run same old new 0 0 known.oe.result known.ne.result (length old) (length new)
+    [] known.after-if-prefix-oe.out known.borrow-push_equal-2.new known.prove-2
+    (pushed_equal same old new known.oe.result known.ne.result suffix (length old) (length new) _ _
+      known.push_equal-2.ensures.value
+      (omega (known.common_suffix_len-suffix.ensures.bounds.0, known.oe.is, known.len-n.ensures.value))
+      (omega (known.common_suffix_len-suffix.ensures.bounds.1, known.ne.is, known.len-m.ensures.value))
+      (rw (known.oe.is, known.ne.is) known.common_suffix_len-suffix.ensures.agree)
+      (omega (known.common_suffix_len-suffix.ensures.bounds.0, known.oe.is, known.len-n.ensures.value))
+      (omega (known.common_suffix_len-suffix.ensures.bounds.1, known.ne.is, known.len-m.ensures.value))) in
+  rw whole.1 whole.2
+
+
+-- ---- Joining
+
+pub replace-replaced-joined-result-requires {𝓁} : replace-replaced-joined-result-requires-goal {𝓁}
+replace-replaced-joined-result-requires generics known =
+  let t = run_totals generics.T-PartialEq.eq known.args.old.now known.args.new.now 0 0
+    (length known.args.old.now) (length known.args.new.now) known.args.ops.now known.requires in
+  (grind (t.0, known.ranges.old-length, known.wide_words.address_space),
+   grind (t.1, known.ranges.new-length, known.wide_words.address_space))
+
+pub replace-replaced-returns {𝓁} : replace-replaced-returns-goal {𝓁}
+replace-replaced-returns generics known =
+  let old = known.args.old.now in
+  let new = known.args.new.now in
+  rw known.prove
+    (joined_run generics.T-PartialEq.eq old new 0 0 0 0 0 false false known.args.ops.now
+      (λ _. (refl, refl), λ z. absurd omega, omega, omega, λ z. absurd omega, omega)
+      known.requires)
+
+pub tokens-tokenize-prove {𝓁} : tokens-tokenize-prove-goal {𝓁}
+tokens-tokenize-prove known =
+  let fits = known.split_at-piece.ensures.fits.0 in
+  rw known.split_at-piece.ensures.front (grind (lengths, fits, known.if-end-gt0.is, known.len.ensures.value))
+
+pub tokens-tokenize-loop-rest-preserved {𝓁} : tokens-tokenize-loop-rest-preserved-goal {𝓁}
+tokens-tokenize-loop-rest-preserved known =
+  let inv = known.loop-rest.invariant in
+  let pushed = known.push.ensures.value in
+  let front = known.split_at-piece.ensures.front in
+  let back = known.split_at-piece.ensures.rest in
+  let piece = known.split_at-piece.result.0 in
+  ( rw (pushed, flat_snoc known.loop-rest.pieces piece, append_assoc, front, back, take-append-drop) inv.0
+  , rw (pushed, none_snoc known.loop-rest.pieces piece, inv.1) (grind (known.prove)) )
+
+pub text-diff_text-returns-clause-old_back {𝓁} : text-diff_text-returns-clause-old_back-goal {𝓁}
+text-diff_text-returns-clause-old_back known =
+  let d = known.capture_diff_slices-ops.ensures.value in
+  let e = known.deref.ensures.value in
+  let ops = known.capture_diff_slices-ops.result in
+  ap flat (sym (ap (λ l. from_old l ops) e) ∙ rebuilds_old _ _ _ ops d ∙ e) ∙ known.tokenize-old_pieces.ensures.rebuilds
+
+pub text-diff_text-returns-clause-new_back {𝓁} : text-diff_text-returns-clause-new_back-goal {𝓁}
+text-diff_text-returns-clause-new_back known =
+  let d = known.capture_diff_slices-ops.ensures.value in
+  let e = known.deref-2.ensures.value in
+  let ops = known.capture_diff_slices-ops.result in
+  ap flat (sym (ap (λ l. from_new l ops) e) ∙ rebuilds_new _ _ _ ops d ∙ e) ∙ known.tokenize-new_pieces.ensures.rebuilds
+
+pub myers-conquer-loop-os3-preserved {𝓁} : myers-conquer-loop-os3-preserved-goal {𝓁}
+myers-conquer-loop-os3-preserved generics known =
+  let same = generics.T-PartialEq.eq in
+  let old = known.args.old.now in
+  let new = known.args.new.now in
+  let inv = known.loop-os3.invariant in
+  let o = known.loop-os3.os3 in
+  let n = known.loop-os3.ns3 in
+  let so = known.front_anchor-so.result.0 in
+  let sn = known.front_anchor-so.result.1 in
+  let c = known.common_prefix_len-common.result in
+  let bounds = known.common_prefix_len-common.ensures.bounds in
+  let step = anchor_step same old new o n so sn c known.loop-os3.out known.borrow-push_change.new
+      known.borrow-push_equal-then-ns3-ne2.new known.push_change.ensures.value
+      known.push_equal-then-ns3-ne2.ensures.value
+      (omega (bounds.0, inv.7, known.oe2.is, known.requires.unnamed-1.1))
+      (omega (bounds.1, inv.8, known.ne2.is, known.requires.unnamed-1.3))
+      known.common_prefix_len-common.ensures.agree in
+  let whole = then_run same old new _ _ _ _ _ _ _ _ _ (inv.0, inv.1, inv.2) step in
+  ( whole.0
+  , whole.1
+  , rw (known.os3.is, known.ns3.is) whole.2
+  , omega (inv.3, known.os3.is)
+  , omega (inv.4, known.ns3.is)
+  , omega (bounds.0, known.os3.is)
+  , omega (bounds.1, known.ns3.is)
+  , inv.7
+  , inv.8 )
+
+
+pub myers-conquer-prove-2 {𝓁} : myers-conquer-prove-2-goal {𝓁}
+myers-conquer-prove-2 generics known =
+  let same = generics.T-PartialEq.eq in
+  let old = known.args.old.now in
+  let new = known.args.new.now in
+  let inv = known.loop-os3.invariant in
+  elim known.small_side_into.ensures.value [
+    | inl kept ↦
+        elim known.if-small_side_into.branch [
+          | inl way ↦ absurd (grind (kept.0, way.if-small_side_into.is))
+          | inr way ↦
+              rw (way.os3-is, way.ns3-is)
+                ( inv.5, inv.6, inv.3, inv.4
+                , moved_run same old new _ _ _ _ _ _ _ kept.1 (inv.0, inv.1, inv.2) )
+        ]
+    | inr made ↦
+        elim known.if-small_side_into.branch [
+          | inl way ↦
+              rw (way.os3-is, way.ns3-is)
+                ( omega, omega
+                , omega (inv.3, inv.5), omega (inv.4, inv.6)
+                , then_run same old new _ _ _ _ _ _ _ _ _ (inv.0, inv.1, inv.2) made.1 )
+          | inr way ↦ absurd (grind (made.0, way.if-small_side_into.is))
+        ]
+  ]

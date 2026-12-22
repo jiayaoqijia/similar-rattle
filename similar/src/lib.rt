@@ -1,0 +1,52 @@
+// Copyright 2026 The similar-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Diffs of lists and texts, with the interface of the Rust crate `similar`.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod compact;
+mod myers;
+mod output;
+mod replace;
+mod text;
+mod tokens;
+
+pub use output::{
+    all_changes, diff_ratio, group_diff_ops, op_ranges, push_changes, quotient, ratio, unified_diff, Change, ChangeTag,
+};
+pub use text::{diff_text, TextDiff};
+pub use tokens::{tokenize, tokenize_chars, tokenize_lines, tokenize_words, Unit};
+
+/// One operation of a diff. Read in order, the operations cover both lists from the start to the end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DiffOp {
+    /// The `len` old elements from `old_index` are the same as the `len` new ones from `new_index`.
+    Equal { old_index: usize, new_index: usize, len: usize },
+    /// The `old_len` old elements from `old_index` are gone. The new list goes on at `new_index`.
+    Delete { old_index: usize, old_len: usize, new_index: usize },
+    /// The `new_len` new elements from `new_index` are added. The old list goes on at `old_index`.
+    Insert { old_index: usize, new_index: usize, new_len: usize },
+    /// The old elements in place of the new ones.
+    Replace { old_index: usize, old_len: usize, new_index: usize, new_len: usize },
+}
+
+/// The diff algorithms that this port has.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Algorithm {
+    /// Myers' algorithm without the heuristics that change the result, as `similar`'s `Algorithm::RawMyers`.
+    RawMyers,
+}
+
+/// The operations that turn `old` into `new`.
+pub fn capture_diff_slices<T: PartialEq>(alg: Algorithm, old: &[T], new: &[T]) -> Vec<DiffOp>
+    ensures { specs.Diff T-PartialEq.eq old.now new.now result }
+{
+    match alg {
+        Algorithm::RawMyers => {
+            let ops = compact::compacted(old, new, myers::diff(old, new));
+            replace::replaced(old, new, &ops)
+        }
+    }
+}

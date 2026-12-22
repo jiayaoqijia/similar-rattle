@@ -1,0 +1,53 @@
+// Copyright 2026 The similar-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Diffs two versions of a short file, line by line, and proves that the operations give both versions back.
+
+#![targets("x86_64-linux")]
+
+use similar::{all_changes, capture_diff_slices, diff_text, ratio, unified_diff, Algorithm, ChangeTag, TextDiff, Unit};
+
+ghost { from Rattle.similar.specs use flat, from_new, from_old };
+
+/// The line diff of two texts. Taken in order, the lines that the operations name on each side are that side's text.
+#[total]
+pub fn line_diff<'a>(old: &'a str, new: &'a str) -> TextDiff<'a>
+    ensures old_back { flat (from_old result.old result.ops) ≡ old.now }
+    ensures new_back { flat (from_new result.new result.ops) ≡ new.now }
+{
+    diff_text(Unit::Lines, old, new)
+}
+
+#[unconfined]
+fn main() {
+    let old = "fn main() {\n    let x = 1;\n    println!(\"{}\", x);\n}\n";
+    let new = "fn main() {\n    let x = 2;\n    let y = x + 1;\n    println!(\"{}\", y);\n}\n";
+    let diff = diff_text(Unit::Lines, old, new);
+    println!("{} old lines, {} new lines, {} operations", diff.old.len(), diff.new.len(), diff.ops.len());
+    // 4 old lines, 5 new lines, 3 operations
+    println!("ratio {}", ratio(&diff));                              // 0.44444445
+    print!("{}", unified_diff(Algorithm::RawMyers, old, new, 3, Some(("old.rs", "new.rs"))));
+
+    let ops = capture_diff_slices(Algorithm::RawMyers, &[1, 2, 3, 4], &[1, 3, 4, 5]);
+    println!("{:?}", ops);
+
+    // The same diff, through a function whose contract says that the operations give back both texts
+    let proved = line_diff(old, new);
+    assert!(proved.ops.len() == diff.ops.len());
+
+    // As in the skill
+    let diff = diff_text(Unit::Lines, "a\nb\nc\n", "a\nc\nd\n");     // also Unit::Words, Unit::Chars
+    let mut kept: usize = 0;
+    for change in &all_changes(&diff) {
+        if change.tag == ChangeTag::Equal {
+            kept = kept.saturating_add(1);
+        }
+    }
+    let r = ratio(&diff);                                             // 2 × kept / (old + new), as an f32
+    let text = unified_diff(Algorithm::RawMyers, "a\nb\n", "a\nc\n", 3, Some(("old", "new")));
+    println!("{} kept, ratio {}", kept, r);
+    print!("{}", text);
+
+    let words = diff_text(Unit::Words, "the cat sat", "the dog sat");
+    println!("words: {} operations, ratio {}", words.ops.len(), ratio(&words));
+}

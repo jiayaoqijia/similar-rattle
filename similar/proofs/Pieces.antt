@@ -1,0 +1,24 @@
+-- Copyright 2026 The similar-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Lemmas on texts cut into pieces.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from Rattle.similar.specs use flat, none_empty
+from RattleGenerated.Prelude use ◌&&◌
+from native.Bool use ltb
+from std.Bool use true
+from RattleOwnership.References use RefValue
+from native.List use length
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub flat_snoc : (pieces : List (RefValue (List ℕ))) (piece : RefValue (List ℕ))
+    → flat (pieces ++ [ piece ]) ≡ flat pieces ++ piece.now
+flat_snoc [] piece = append-nil piece.now
+flat_snoc (first ∷ rest) piece = ap (λ t. first.now ++ t) (flat_snoc rest piece) ∙ sym (append_assoc first.now (flat rest) piece.now)
+
+pub none_snoc : (pieces : List (RefValue (List ℕ))) (piece : RefValue (List ℕ))
+    → none_empty (pieces ++ [ piece ]) ≡ (none_empty pieces && ltb 0 (length piece.now))
+none_snoc [] piece = grind
+none_snoc (first ∷ rest) piece = rw (none_snoc rest piece) (grind)

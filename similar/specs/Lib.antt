@@ -1,0 +1,7 @@
+-- Copyright 2026 The similar-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+pub mod Scripts
+pub mod Text
+pub from Scripts use AgreeAt, Diff, Pending, Run, Step, change, equal, flushed, joined, new_count, new_total, old_count, old_total
+pub from Text use flat, none_empty, from_new, from_old, new_start, old_start

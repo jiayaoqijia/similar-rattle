@@ -1,0 +1,112 @@
+// Copyright 2026 The similar-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Joins neighbouring equal parts, and the deletions and insertions between two equal parts into one operation, as
+//! `similar`'s `Replace` hook does.
+
+use crate::DiffOp;
+
+/// Appends what is waiting, as one operation.
+fn flush(out: &mut Vec<DiffOp>, o: usize, n: usize, kind: u8, po: usize, pn: usize, has_del: bool, has_ins: bool)
+    ensures { out.new ≡ out.old ++ specs.flushed o n kind po pn has_del has_ins }
+{
+    if kind == 1 {
+        out.push(DiffOp::Equal { old_index: o, new_index: n, len: po });
+    } else if kind == 2 {
+        if has_del {
+            if has_ins {
+                out.push(DiffOp::Replace { old_index: o, old_len: po, new_index: n, new_len: pn });
+            } else {
+                out.push(DiffOp::Delete { old_index: o, old_len: po, new_index: n });
+            }
+        } else if has_ins {
+            out.push(DiffOp::Insert { old_index: o, new_index: n, new_len: pn });
+        }
+    }
+}
+
+/// The same diff, with equal parts and changes joined.
+pub(crate) fn replaced<T: PartialEq>(old: &[T], new: &[T], ops: &[DiffOp]) -> Vec<DiffOp>
+    requires { specs.Diff T-PartialEq.eq old.now new.now ops.now }
+    ensures { specs.Diff T-PartialEq.eq old.now new.now result }
+{
+    let result = joined(ops);
+    prove! { result ≡ specs.joined 0 0 0 0 0 false false ops.now };
+    result
+}
+
+/// The operations joined: `specs.joined`.
+fn joined(ops: &[DiffOp]) -> Vec<DiffOp>
+    requires { (specs.old_total ops.now < 2 ^ 64) × (specs.new_total ops.now < 2 ^ 64) }
+    ensures { result ≡ specs.joined 0 0 0 0 0 false false ops.now }
+{
+    let mut out = Vec::new();
+    // Where what is waiting starts, what it is, and how many old and new elements it covers
+    let mut o = 0;
+    let mut n = 0;
+    let mut kind = 0;
+    let mut po = 0;
+    let mut pn = 0;
+    let mut has_del = false;
+    let mut has_ins = false;
+    for op in ops {
+        match *op {
+            DiffOp::Equal { old_index: _, new_index: _, len } => {
+                if kind == 1 {
+                    po += len;
+                    pn += len;
+                } else {
+                    flush(&mut out, o, n, kind, po, pn, has_del, has_ins);
+                    o += po;
+                    n += pn;
+                    kind = 1;
+                    po = len;
+                    pn = len;
+                    has_del = false;
+                    has_ins = false;
+                }
+            }
+            DiffOp::Delete { old_index: _, old_len, new_index: _ } => {
+                if kind == 1 {
+                    flush(&mut out, o, n, kind, po, pn, has_del, has_ins);
+                    o += po;
+                    n += pn;
+                    po = old_len;
+                    pn = 0;
+                } else {
+                    po += old_len;
+                }
+                kind = 2;
+                has_del = true;
+            }
+            DiffOp::Insert { old_index: _, new_index: _, new_len } => {
+                if kind == 1 {
+                    flush(&mut out, o, n, kind, po, pn, has_del, has_ins);
+                    o += po;
+                    n += pn;
+                    po = 0;
+                    pn = new_len;
+                } else {
+                    pn += new_len;
+                }
+                kind = 2;
+                has_ins = true;
+            }
+            DiffOp::Replace { old_index: _, old_len, new_index: _, new_len } => {
+                flush(&mut out, o, n, kind, po, pn, has_del, has_ins);
+                o += po;
+                n += pn;
+                out.push(DiffOp::Replace { old_index: o, old_len, new_index: n, new_len });
+                o += old_len;
+                n += new_len;
+                kind = 0;
+                po = 0;
+                pn = 0;
+                has_del = false;
+                has_ins = false;
+            }
+        }
+    }
+    flush(&mut out, o, n, kind, po, pn, has_del, has_ins);
+    out
+}
