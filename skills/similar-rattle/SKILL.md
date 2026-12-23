@@ -73,8 +73,8 @@ let text = unified_diff(Algorithm::RawMyers, "a\nb\n", "a\nc\n", 3, Some(("old",
 | `tokenize_lines(text)` and the others | `.ensures.rebuilds : specs.flat result ≡ text.now`, and `.ensures.nonempty` |
 | `diff_text(unit, old, new)` | `.ensures.old_back : flat (from_old result.old result.ops) ≡ old.now`, and `new_back` |
 
-The theorems `rebuilds_old` and `rebuilds_new` of `Rattle.similar.crate.proofs.Rebuild` turn a `Diff` into
-`from_old old ops ≡ old` and `from_new new ops ≡ new`. `run_append` and `then_run` in `Rattle.similar.crate.proofs.Runs`
+The theorems `rebuilds_old` and `rebuilds_new` of `Rattle.similar.specs.Lemmas.Rebuild` turn a `Diff` into
+`from_old old ops ≡ old` and `from_new new ops ≡ new`. `run_append` and `then_run` in `Rattle.similar.specs.Lemmas.Runs`
 join two runs.
 
 ## Check your work

@@ -204,7 +204,8 @@ flowchart LR
 | `tokenize_lines`, `tokenize_words`, `tokenize_chars`, `tokenize` | `flat result ≡ text`, and no piece is empty |
 | `diff_text(unit, old, new)` | `flat result.old ≡ old`, `flat result.new ≡ new`, `flat (from_old result.old result.ops) ≡ old` and `flat (from_new result.new result.ops) ≡ new` |
 
-The theorems `rebuilds_old` and `rebuilds_new` in [`similar/proofs/Rebuild.antt`](similar/proofs/Rebuild.antt) say that
+The theorems `rebuilds_old` and `rebuilds_new` in [`similar/lemmas/Rebuild.antt`](similar/lemmas/Rebuild.antt), which other crates import as
+`Rattle.similar.specs.Lemmas.Rebuild`, say that
 every diff, by whatever means it was found, gives back both lists: `from_old old ops ≡ old` and
 `from_new new ops ≡ new`. Everything in the library ends, and nothing panics or overflows, for every input.
 
@@ -328,8 +329,9 @@ help with the language and its proofs, so install them too.
 |:--|:--|
 | [`similar/src`](similar/src) | The code, with its contracts |
 | [`similar/specs`](similar/specs) | The definitions: what a diff is, and what it takes from each side |
-| [`similar/proofs`](similar/proofs) | The proofs, with the rebuilding theorem |
-| [`example`](example) | A small program with a contract and its proof, to start from |
+| [`similar/proofs`](similar/proofs) | The proofs |
+| [`similar/lemmas`](similar/lemmas) | The theorems that other crates may import, as `Rattle.similar.specs.Lemmas.NAME`: the rebuilding theorem and runs |
+| [`example`](example) | A small program with contracts, one of them proved with the rebuilding theorem, to start from |
 | [`skills`](skills) | The [skill for AI models](#use-it-with-an-ai-model) |
 | [`tests/oracle`](tests/oracle) | A Rust program that writes test cases with the Rust crate |
 | [`tests/vector_test`](tests/vector_test) | The proved program that replays them |

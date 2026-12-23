@@ -5,7 +5,7 @@
 
 #![targets("x86_64-linux")]
 
-use similar::{all_changes, capture_diff_slices, diff_text, ratio, unified_diff, Algorithm, ChangeTag, TextDiff, Unit};
+use similar::{all_changes, capture_diff_slices, diff_text, ratio, unified_diff, Algorithm, ChangeTag, DiffOp, TextDiff, Unit};
 
 ghost { from Rattle.similar.specs use flat, from_new, from_old };
 
@@ -16,6 +16,15 @@ pub fn line_diff<'a>(old: &'a str, new: &'a str) -> TextDiff<'a>
     ensures new_back { flat (from_new result.new result.ops) ≡ new.now }
 {
     diff_text(Unit::Lines, old, new)
+}
+
+/// A diff of two lists of numbers. Taken in order, what its operations name of the old list is the old list: the
+/// proof cites the library's theorem `rebuilds_old`.
+#[total]
+pub fn numbers_diff(old: &[u32], new: &[u32]) -> Vec<DiffOp>
+    ensures { from_old old.now result ≡ old.now }
+{
+    capture_diff_slices(Algorithm::RawMyers, old, new)
 }
 
 #[unconfined]
@@ -30,6 +39,7 @@ fn main() {
 
     let ops = capture_diff_slices(Algorithm::RawMyers, &[1, 2, 3, 4], &[1, 3, 4, 5]);
     println!("{:?}", ops);
+    assert!(numbers_diff(&[1, 2, 3, 4], &[1, 3, 4, 5]).len() == ops.len());
 
     // The same diff, through a function whose contract says that the operations give back both texts
     let proved = line_diff(old, new);

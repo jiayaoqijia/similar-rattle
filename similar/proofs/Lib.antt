@@ -5,9 +5,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-pub mod Runs
 pub mod Pieces
-pub mod Rebuild
 
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
@@ -17,8 +15,8 @@ from Rattle.similar.crate.needs use
     myers-conquer-returns-clause-script-goal, myers-diff-prove-2-goal, myers-diff-returns-goal, myers-push_change-returns-goal,
     replace-replaced-joined-result-requires-goal, replace-replaced-returns-goal, tokens-tokenize-prove-goal, tokens-tokenize-loop-rest-preserved-goal, myers-conquer-loop-os3-preserved-goal,
     text-diff_text-returns-clause-old_back-goal, text-diff_text-returns-clause-new_back-goal
-from Rattle.similar.crate.proofs.Runs use anchor_step, agree_back, change_run, joined_run, moved_run, pushed_equal, run_totals, then_run
-from Rattle.similar.crate.proofs.Rebuild use rebuilds_new, rebuilds_old
+from Rattle.similar.specs.Lemmas.Runs use anchor_step, agree_back, change_run, joined_run, moved_run, pushed_equal, run_totals, then_run
+from Rattle.similar.specs.Lemmas.Rebuild use rebuilds_new, rebuilds_old
 from Rattle.similar.specs use flat, from_new, from_old
 from Rattle.similar.crate.proofs.Pieces use flat_snoc, none_snoc
 from Rattle.similar.specs use change
