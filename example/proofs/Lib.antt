@@ -5,5 +5,11 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.example.crate.needs use numbers_diff-returns-goal
+from Rattle.similar.specs.Lemmas.Rebuild use rebuilds_old
+
+-- The old list comes back from the diff, by the library's theorem.
+pub numbers_diff-returns {𝓁} : numbers_diff-returns-goal {𝓁}
+numbers_diff-returns known = rebuilds_old _ _ _ _ known.capture_diff_slices.ensures.value
 
 pub ruleset default_tactic = (auto)

@@ -1,0 +1,9 @@
+-- Copyright 2026 The similar-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The theorems that other crates may import, over the definitions of specs/. No contract rests on them.
+
+-- Every diff gives back both lists: `rebuilds_old` and `rebuilds_new`.
+pub mod Rebuild
+-- Runs of operations over places of both lists: `run_append`, `then_run`, and what pushing an operation does.
+pub mod Runs

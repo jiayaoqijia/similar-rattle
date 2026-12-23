@@ -14,7 +14,7 @@ definition is `Diff` in [`similar/specs/Scripts.antt`](similar/specs/Scripts.ant
 
 **Every diff rebuilds both lists.** What the operations take from the old list, one after the other, is the old list,
 and the same for the new list. The theorems are `rebuilds_old` and `rebuilds_new` in
-[`similar/proofs/Rebuild.antt`](similar/proofs/Rebuild.antt), over the definitions `from_old` and `from_new` of
+[`similar/lemmas/Rebuild.antt`](similar/lemmas/Rebuild.antt), over the definitions `from_old` and `from_new` of
 [`similar/specs/Text.antt`](similar/specs/Text.antt).
 
 **Texts rebuild from their pieces.** `tokenize_lines`, `tokenize_words` and `tokenize_chars` cut a text into pieces
