@@ -48,6 +48,9 @@
 > **Tested, but not proved:** that the operations are the same as the crate's, and no more than a change needs; where a
 > text is cut into lines and words; `ratio`, `group_diff_ops`, `all_changes` and `unified_diff`. All of it is proved not
 > to panic or overflow.
+> **Limits:** `RawMyers` takes time in proportion to the length times the number of differences, so for two texts that
+> have little in common it grows with the square of their length: two unlike lists of 8,192 items took 0.8 s. There is no
+> deadline, so limit the size of what strangers send.
 > **Missing:** every algorithm but `Algorithm::RawMyers`, deadlines, inline changes, byte texts, Unicode words and
 > graphemes. The [whole list](#what-is-missing) is below.
 
